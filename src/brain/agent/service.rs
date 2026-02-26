@@ -264,7 +264,11 @@ impl AgentService {
     }
 
     /// Get the current working directory
+<<<<<<< HEAD
     pub fn get_working_directory(&self) -> std::path::PathBuf {
+=======
+    pub fn working_directory(&self) -> std::path::PathBuf {
+>>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
         self.working_directory
             .read()
             .expect("working_directory lock poisoned")
@@ -541,7 +545,10 @@ impl AgentService {
                                 "Context compaction failed: {}. Continuing with current context.",
                                 e
                             ),
+<<<<<<< HEAD
                             reasoning: None,
+=======
+>>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
                         });
                     }
                 }
@@ -923,6 +930,7 @@ impl AgentService {
                 if iteration > 0 {
                     tracing::info!("Agent completed after {} tool iterations", iteration);
                     // Emit final text so TUI persists it as a permanent message
+<<<<<<< HEAD
                     if !iteration_text.is_empty()
                         && let Some(ref cb) = self.progress_callback
                     {
@@ -930,6 +938,14 @@ impl AgentService {
                             text: iteration_text,
                             reasoning: reasoning_text,
                         });
+=======
+                    if !iteration_text.is_empty() {
+                        if let Some(ref cb) = self.progress_callback {
+                            cb(ProgressEvent::IntermediateText {
+                                text: iteration_text,
+                            });
+                        }
+>>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
                     }
                 } else {
                     tracing::info!("Agent responded with text only (no tool calls)");
@@ -944,7 +960,10 @@ impl AgentService {
             {
                 cb(ProgressEvent::IntermediateText {
                     text: iteration_text,
+<<<<<<< HEAD
                     reasoning: reasoning_text,
+=======
+>>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
                 });
             }
 
@@ -953,11 +972,119 @@ impl AgentService {
             let current_call_signature = tool_uses
                 .iter()
                 .map(|(_, name, input)| {
+<<<<<<< HEAD
                     let input_str = serde_json::to_string(input).unwrap_or_default();
                     let hash: u64 = input_str
                         .bytes()
                         .fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64));
                     format!("{}:{:x}", name, hash)
+=======
+                    match name.as_str() {
+                        "plan" => {
+                            // Extract operation from plan tool input
+                            if let Some(operation) = input.get("operation").and_then(|v| v.as_str())
+                            {
+                                // For add_task, include task title to distinguish different tasks
+                                if operation == "add_task" {
+                                    if let Some(title) = input.get("title").and_then(|v| v.as_str())
+                                    {
+                                        format!("{}:{}:{}", name, operation, title)
+                                    } else {
+                                        format!("{}:{}", name, operation)
+                                    }
+                                } else {
+                                    format!("{}:{}", name, operation)
+                                }
+                            } else {
+                                name.to_string()
+                            }
+                        }
+
+                        // File system exploration tools - include path to distinguish calls
+                        "ls" => {
+                            if let Some(path) = input.get("path").and_then(|v| v.as_str()) {
+                                // Normalize path separators for consistent comparison
+                                let normalized = path.replace('\\', "/");
+                                format!("ls:{}", normalized)
+                            } else {
+                                "ls:".to_string()
+                            }
+                        }
+
+                        "glob" => {
+                            if let Some(pattern) = input.get("pattern").and_then(|v| v.as_str()) {
+                                format!("glob:{}", pattern)
+                            } else {
+                                "glob:".to_string()
+                            }
+                        }
+
+                        "grep" => {
+                            // Include pattern AND path to distinguish searches
+                            let pattern =
+                                input.get("pattern").and_then(|v| v.as_str()).unwrap_or("");
+                            let path = input.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                            format!("grep:{}:{}", pattern, path)
+                        }
+
+                        "read" => {
+                            if let Some(path) = input.get("path").and_then(|v| v.as_str()) {
+                                let normalized = path.replace('\\', "/");
+                                format!("read:{}", normalized)
+                            } else {
+                                "read:".to_string()
+                            }
+                        }
+
+                        // File modification tools - include file path
+                        "write" | "edit" => {
+                            if let Some(path) = input.get("path").and_then(|v| v.as_str()) {
+                                let normalized = path.replace('\\', "/");
+                                format!("{}:{}", name, normalized)
+                            } else {
+                                format!("{}:", name)
+                            }
+                        }
+
+                        // Command execution - include command
+                        "bash" => {
+                            if let Some(cmd) = input.get("command").and_then(|v| v.as_str()) {
+                                // Normalize and truncate for signature
+                                let cmd_normalized = cmd.replace('\\', "/");
+                                let cmd_short: String = cmd_normalized.chars().take(100).collect();
+                                format!("bash:{}", cmd_short)
+                            } else {
+                                "bash:".to_string()
+                            }
+                        }
+
+                        // session_search: include operation + query to distinguish calls
+                        "session_search" => {
+                            let op = input
+                                .get("operation")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("");
+                            let query = input.get("query").and_then(|v| v.as_str()).unwrap_or("");
+                            format!("session_search:{}:{}", op, query)
+                        }
+
+                        // web_search: include query to distinguish different searches
+                        "web_search" => {
+                            let query = input.get("query").and_then(|v| v.as_str()).unwrap_or("");
+                            format!("web_search:{}", query)
+                        }
+
+                        // http_request: include method + url to distinguish calls
+                        "http_request" => {
+                            let method = input.get("method").and_then(|v| v.as_str()).unwrap_or("");
+                            let url = input.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                            format!("http_request:{}:{}", method, url)
+                        }
+
+                        // Other tools: just use name
+                        _ => name.to_string(),
+                    }
+>>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
                 })
                 .collect::<Vec<_>>()
                 .join(",");
@@ -1391,6 +1518,7 @@ impl AgentService {
                 tracing::info!("Injecting queued user message between tool iterations");
                 let injected = Message::user(queued_msg.clone());
                 context.add_message(injected);
+<<<<<<< HEAD
 
                 // Save to database so conversation history stays consistent
                 let _ = message_service
@@ -1418,6 +1546,12 @@ impl AgentService {
                 );
                 let _ = session_service
                     .update_session_usage(session_id, partial_tokens as i32, partial_cost)
+=======
+
+                // Save to database so conversation history stays consistent
+                let _ = message_service
+                    .create_message(session_id, "user".to_string(), queued_msg)
+>>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
                     .await;
             }
         }
@@ -1542,8 +1676,12 @@ impl AgentService {
         &self,
         request: LLMRequest,
         cancel_token: Option<&CancellationToken>,
+<<<<<<< HEAD
     ) -> std::result::Result<(LLMResponse, Option<String>), crate::brain::provider::ProviderError>
     {
+=======
+    ) -> std::result::Result<LLMResponse, crate::brain::provider::ProviderError> {
+>>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
         use crate::brain::provider::{ContentDelta, StreamEvent, TokenUsage};
         use futures::StreamExt;
 
@@ -1687,6 +1825,7 @@ impl AgentService {
             .filter(|b| !matches!(b, ContentBlock::Text { text } if text.is_empty()))
             .collect();
 
+<<<<<<< HEAD
         let reasoning = if reasoning_buf.is_empty() {
             None
         } else {
@@ -1711,6 +1850,24 @@ impl AgentService {
             },
             reasoning,
         ))
+=======
+        Ok(LLMResponse {
+            id,
+            // Some providers (e.g. MiniMax) don't include the model name in stream chunks.
+            // Fall back to the request model so pricing lookup never gets an empty string.
+            model: if model.is_empty() {
+                request_model
+            } else {
+                model
+            },
+            content: content_blocks,
+            stop_reason,
+            usage: TokenUsage {
+                input_tokens,
+                output_tokens,
+            },
+        })
+>>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
     }
 
     /// Trim DB messages to fit within the context budget.
