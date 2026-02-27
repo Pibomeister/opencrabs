@@ -312,7 +312,7 @@ fn render_chat(f: &mut Frame, app: &mut App, area: Rect) {
 
         // Render tool call groups (finalized)
         if let Some(ref group) = app.messages[msg_idx].tool_group {
-            render_tool_group(&mut lines, group, false, app.animation_frame);
+            render_tool_group(&mut lines, group, false);
             lines.push(Line::from(""));
             continue;
         }
@@ -447,41 +447,6 @@ fn render_chat(f: &mut Frame, app: &mut App, area: Rect) {
             }
         }
 
-        // Render reasoning details on assistant messages (collapsible)
-        if !is_user && app.messages[msg_idx].details.is_some() {
-            lines.push(Line::from(""));
-            let hint_text = if app.messages[msg_idx].expanded {
-                "  ▾ Thinking (ctrl+o to collapse)"
-            } else {
-                "  ▸ Thinking (ctrl+o to expand)"
-            };
-            lines.push(Line::from(vec![Span::styled(
-                hint_text.to_string(),
-                Style::default()
-                    .fg(Color::Rgb(90, 90, 90))
-                    .add_modifier(Modifier::ITALIC),
-            )]));
-            if app.messages[msg_idx].expanded
-                && let Some(ref details) = app.messages[msg_idx].details
-            {
-                lines.push(Line::from(""));
-                let reasoning_lines = parse_markdown(details);
-                let reasoning_style = Style::default()
-                    .fg(Color::Rgb(80, 80, 80))
-                    .add_modifier(Modifier::ITALIC);
-                for line in reasoning_lines {
-                    let mut padded_spans = vec![Span::styled("  ", Style::default())];
-                    for span in line.spans {
-                        padded_spans.push(Span::styled(span.content.to_string(), reasoning_style));
-                    }
-                    let padded_line = Line::from(padded_spans);
-                    for wrapped in wrap_line_with_padding(padded_line, content_width, "  ") {
-                        lines.push(wrapped);
-                    }
-                }
-            }
-        }
-
         // Spacing between messages
         lines.push(Line::from(""));
     }
@@ -524,34 +489,6 @@ fn render_chat(f: &mut Frame, app: &mut App, area: Rect) {
         }
         lines.push(Line::from(spans));
 
-        // Render reasoning/thinking content above the response text (dimmed style)
-        if let Some(ref reasoning) = app.streaming_reasoning {
-            lines.push(Line::from(vec![
-                Span::styled("  ", Style::default()),
-                Span::styled(
-                    "Thinking...",
-                    Style::default()
-                        .fg(Color::DarkGray)
-                        .add_modifier(Modifier::ITALIC | Modifier::BOLD),
-                ),
-            ]));
-            let reasoning_lines = parse_markdown(reasoning);
-            let reasoning_style = Style::default()
-                .fg(Color::DarkGray)
-                .add_modifier(Modifier::ITALIC);
-            for line in reasoning_lines {
-                let mut padded_spans = vec![Span::styled("  ", Style::default())];
-                for span in line.spans {
-                    padded_spans.push(Span::styled(span.content.to_string(), reasoning_style));
-                }
-                let padded_line = Line::from(padded_spans);
-                for wrapped in wrap_line_with_padding(padded_line, content_width, "  ") {
-                    lines.push(wrapped);
-                }
-            }
-            lines.push(Line::from("")); // separator between reasoning and response
-        }
-
         let streaming_lines = parse_markdown(response);
         for line in streaming_lines {
             let mut padded_spans = vec![Span::raw("  ")];
@@ -566,33 +503,7 @@ fn render_chat(f: &mut Frame, app: &mut App, area: Rect) {
     // Render active tool group (live, during processing) — below streaming text
     // so it's always visible at the bottom with auto-scroll
     if let Some(ref group) = app.active_tool_group {
-        // Show thinking indicator inline above the tool group
-        if app.is_processing && app.streaming_response.is_none() && !app.has_pending_approval() {
-            let spinner_frames = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-            let frame = spinner_frames[app.animation_frame % spinner_frames.len()];
-            let elapsed = app
-                .processing_started_at
-                .map(|t| t.elapsed().as_secs())
-                .unwrap_or(0);
-            let timer_str = if elapsed > 0 {
-                format!(" ({}s)", elapsed)
-            } else {
-                String::new()
-            };
-            lines.push(Line::from(vec![
-                Span::styled(
-                    format!("  {} ", frame),
-                    Style::default()
-                        .fg(Color::Rgb(70, 130, 180))
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    format!("OpenCrabs is thinking...{}", timer_str),
-                    Style::default().fg(Color::Rgb(184, 134, 11)),
-                ),
-            ]));
-        }
-        render_tool_group(&mut lines, group, true, app.animation_frame);
+        render_tool_group(&mut lines, group, true);
     }
 
     // Show error message if present
@@ -699,13 +610,8 @@ fn render_chat(f: &mut Frame, app: &mut App, area: Rect) {
 /// This ensures users can always see it's responding
 fn render_thinking_indicator(f: &mut Frame, app: &App, chat_area: Rect) {
     // Only show when processing and no streaming response
-    // Skip when active tool group is visible (thinking is rendered inline above it)
     let has_pending_approval = app.has_pending_approval();
-    if !app.is_processing
-        || app.streaming_response.is_some()
-        || has_pending_approval
-        || app.active_tool_group.is_some()
-    {
+    if !app.is_processing || app.streaming_response.is_some() || has_pending_approval {
         return;
     }
 
@@ -754,110 +660,32 @@ fn render_thinking_indicator(f: &mut Frame, app: &App, chat_area: Rect) {
 
 /// Render the input box
 fn render_input(f: &mut Frame, app: &App, area: Rect) {
+    let mut input_text = app.input_buffer.clone();
+
+    // Insert cursor block at the current cursor position
+    input_text.insert(app.cursor_position, '\u{2588}');
+
     let input_content_width = area.width.saturating_sub(2) as usize; // borders
     let mut input_lines: Vec<Line> = Vec::new();
 
-    // Build input text with cursor highlight on the character (not inserting a block)
-    let cursor_style = Style::default().fg(Color::Black).bg(Color::Rgb(70, 130, 180));
-
-    if app.input_buffer.is_empty() {
-        // Empty input — just show prompt with cursor block
-        input_lines.push(Line::from(vec![
-            Span::styled("\u{276F} ", Style::default().fg(Color::Rgb(100, 100, 100))),
-            Span::styled(" ", cursor_style),
-        ]));
-    } else {
-        // Split input into lines, apply cursor highlight on the char at cursor_position
-        let buf = &app.input_buffer;
-        let cursor_pos = app.cursor_position;
-
-        // Find which char the cursor is on
-        let (before_cursor, cursor_char, after_cursor) = if cursor_pos >= buf.len() {
-            // Cursor at end — highlight a space
-            (buf.as_str(), None, "")
+    for (line_idx, line) in input_text.lines().enumerate() {
+        let padded = if line_idx == 0 {
+            Line::from(vec![
+                Span::styled("\u{276F} ", Style::default().fg(Color::Rgb(100, 100, 100))),
+                Span::raw(line.to_string()),
+            ])
         } else {
-            let next = buf[cursor_pos..]
-                .char_indices()
-                .nth(1)
-                .map(|(i, _)| cursor_pos + i)
-                .unwrap_or(buf.len());
-            (
-                &buf[..cursor_pos],
-                Some(&buf[cursor_pos..next]),
-                &buf[next..],
-            )
+            Line::from(format!("  {}", line))
         };
-
-        // Build full string with spans per line
-        let full_text = format!(
-            "{}{}{}",
-            before_cursor,
-            cursor_char.unwrap_or(""),
-            after_cursor
-        );
-
-        for (line_idx, line) in full_text.lines().enumerate() {
-            // Calculate where this line sits in the overall buffer
-            let line_start_in_full: usize = full_text.lines().take(line_idx).map(|l| l.len() + 1).sum();
-            let line_end_in_full = line_start_in_full + line.len();
-
-            // Check if cursor falls within this line
-            let cursor_in_line = cursor_pos >= line_start_in_full && cursor_pos < line_end_in_full;
-            let cursor_at_end_of_last_line =
-                cursor_pos >= buf.len() && line_idx == full_text.lines().count() - 1;
-
-            let prefix = if line_idx == 0 {
-                Span::styled("\u{276F} ", Style::default().fg(Color::Rgb(100, 100, 100)))
-            } else {
-                Span::raw("  ")
-            };
-
-            if cursor_in_line {
-                let local_pos = cursor_pos - line_start_in_full;
-                let before = &line[..local_pos];
-                let (ch, after) = if local_pos < line.len() {
-                    let next_boundary = line[local_pos..]
-                        .char_indices()
-                        .nth(1)
-                        .map(|(i, _)| local_pos + i)
-                        .unwrap_or(line.len());
-                    (&line[local_pos..next_boundary], &line[next_boundary..])
-                } else {
-                    (" ", "")
-                };
-                let padded = Line::from(vec![
-                    prefix,
-                    Span::raw(before.to_string()),
-                    Span::styled(ch.to_string(), cursor_style),
-                    Span::raw(after.to_string()),
-                ]);
-                for wrapped in wrap_line_with_padding(padded, input_content_width, "  ") {
-                    input_lines.push(wrapped);
-                }
-            } else if cursor_at_end_of_last_line {
-                let padded = Line::from(vec![
-                    prefix,
-                    Span::raw(line.to_string()),
-                    Span::styled(" ", cursor_style),
-                ]);
-                for wrapped in wrap_line_with_padding(padded, input_content_width, "  ") {
-                    input_lines.push(wrapped);
-                }
-            } else {
-                let padded = Line::from(vec![prefix, Span::raw(line.to_string())]);
-                for wrapped in wrap_line_with_padding(padded, input_content_width, "  ") {
-                    input_lines.push(wrapped);
-                }
-            }
+        for wrapped in wrap_line_with_padding(padded, input_content_width, "  ") {
+            input_lines.push(wrapped);
         }
-
-        // If cursor is at end of buffer and buffer ends with newline, add cursor on new line
-        if cursor_pos >= buf.len() && buf.ends_with('\n') {
-            input_lines.push(Line::from(vec![
-                Span::raw("  "),
-                Span::styled(" ", cursor_style),
-            ]));
-        }
+    }
+    if input_lines.is_empty() {
+        input_lines.push(Line::from(vec![Span::styled(
+            "\u{276F} ",
+            Style::default().fg(Color::Rgb(100, 100, 100)),
+        )]));
     }
 
     // Always keep steel blue border
@@ -933,7 +761,6 @@ fn render_tool_group<'a>(
     lines: &mut Vec<Line<'a>>,
     group: &super::app::ToolCallGroup,
     is_active: bool,
-    animation_frame: usize,
 ) {
     // Header line: ● Processing: <tool> or ● N tool calls
     let header = if is_active {
@@ -947,17 +774,10 @@ fn render_tool_group<'a>(
         format!("{} tool call{}", count, if count == 1 { "" } else { "s" })
     };
 
-    // Flash the dot while active (slow pulse: ~3 ticks on, ~3 ticks off)
-    let dot = if is_active && (animation_frame / 3).is_multiple_of(2) {
-        "○"
-    } else {
-        "●"
-    };
-
     let mut header_spans = vec![Span::styled(
-        format!("  {} {}", dot, header),
+        format!("  {} {}", "●", header),
         Style::default()
-            .fg(Color::Green)
+            .fg(Color::Rgb(70, 130, 180))
             .add_modifier(Modifier::BOLD),
     )];
     header_spans.push(Span::styled(
@@ -2531,23 +2351,14 @@ fn render_model_selector(f: &mut Frame, app: &App, area: Rect) {
     // API Key field (field 1 for non-Custom, field 2 for Custom)
     let key_focused = (focused_field == 1 && !is_custom) || (focused_field == 2 && is_custom);
     let key_label = selected_provider.key_label;
-
-    let has_existing_key = app.model_selector_has_existing_key;
-    let has_user_key = !app.model_selector_api_key.is_empty();
-
-    let (masked_key, key_hint) = if has_user_key {
-        // User typed a new key - show asterisks for what they typed
-        (
-            "*".repeat(app.model_selector_api_key.len().min(30)),
-            String::new(),
-        )
-    } else if has_existing_key {
-        // Key exists in config - show placeholder indicating it's configured
-        ("● configured".to_string(), String::new())
-    } else {
-        // Empty - show input hint
+    let (masked_key, key_hint) = if app.model_selector_api_key.is_empty() {
         (
             format!("enter your {} (optional)", key_label.to_lowercase()),
+            String::new(),
+        )
+    } else {
+        (
+            "*".repeat(app.model_selector_api_key.len().min(30)),
             String::new(),
         )
     };
@@ -2587,105 +2398,75 @@ fn render_model_selector(f: &mut Frame, app: &App, area: Rect) {
     let model_focused = (focused_field == 2 && !is_custom) || (focused_field == 3 && is_custom);
     const MAX_VISIBLE_MODELS: usize = 8;
 
-    if is_custom {
-        // Custom provider: free-text model name input (no filter/search)
-        let model_cursor = if model_focused { "█" } else { "" };
-        let model_display = if app.model_selector_custom_model.is_empty() {
-            format!("enter model name (e.g. gpt-4o){}", model_cursor)
+    if model_focused {
+        // Show filter input
+        let filter_cursor = if model_focused { "█" } else { "" };
+        let filter_display = if app.model_selector_filter.is_empty() {
+            format!("  / filter{}", filter_cursor)
         } else {
-            format!("{}{}", app.model_selector_custom_model, model_cursor)
+            format!("  / {}{}", app.model_selector_filter, filter_cursor)
         };
-        lines.push(Line::from(vec![
-            Span::styled(
-                "  Model: ",
-                Style::default().fg(if model_focused {
-                    BRAND_BLUE
-                } else {
-                    Color::DarkGray
-                }),
-            ),
-            Span::styled(
-                model_display,
-                Style::default().fg(if model_focused {
-                    Color::White
-                } else if app.model_selector_custom_model.is_empty() {
-                    Color::DarkGray
-                } else {
-                    Color::Green
-                }),
-            ),
-        ]));
+        lines.push(Line::from(Span::styled(
+            filter_display,
+            Style::default().fg(if model_focused {
+                BRAND_BLUE
+            } else {
+                Color::DarkGray
+            }),
+        )));
+    }
+
+    let total = display_models.len();
+    let max_sel = if total > 0 { total - 1 } else { 0 };
+    let safe_selected = app.model_selector_selected.min(max_sel);
+    let (start, end) = if total <= MAX_VISIBLE_MODELS {
+        (0, total)
     } else {
-        // Non-custom: filter/search model list
-        if model_focused {
-            let filter_cursor = if model_focused { "█" } else { "" };
-            let filter_display = if app.model_selector_filter.is_empty() {
-                format!("  / filter{}", filter_cursor)
-            } else {
-                format!("  / {}{}", app.model_selector_filter, filter_cursor)
-            };
-            lines.push(Line::from(Span::styled(
-                filter_display,
-                Style::default().fg(if model_focused {
-                    BRAND_BLUE
-                } else {
-                    Color::DarkGray
-                }),
-            )));
-        }
+        let half = MAX_VISIBLE_MODELS / 2;
+        let s = safe_selected
+            .saturating_sub(half)
+            .min(total - MAX_VISIBLE_MODELS);
+        (s, s + MAX_VISIBLE_MODELS)
+    };
 
-        let total = display_models.len();
-        let max_sel = if total > 0 { total - 1 } else { 0 };
-        let safe_selected = app.model_selector_selected.min(max_sel);
-        let (start, end) = if total <= MAX_VISIBLE_MODELS {
-            (0, total)
+    if start > 0 {
+        lines.push(Line::from(Span::styled(
+            format!("  ↑ {} more", start),
+            Style::default().fg(Color::DarkGray),
+        )));
+    }
+
+    for (offset, model) in display_models[start..end].iter().enumerate() {
+        let i = start + offset;
+        let selected = i == safe_selected;
+        let active = *model == current_model;
+
+        let prefix = if selected && model_focused {
+            " > "
         } else {
-            let half = MAX_VISIBLE_MODELS / 2;
-            let s = safe_selected
-                .saturating_sub(half)
-                .min(total - MAX_VISIBLE_MODELS);
-            (s, s + MAX_VISIBLE_MODELS)
+            "   "
         };
 
-        if start > 0 {
-            lines.push(Line::from(Span::styled(
-                format!("  ↑ {} more", start),
-                Style::default().fg(Color::DarkGray),
-            )));
-        }
+        let style = if selected && model_focused {
+            Style::default()
+                .fg(Color::Black)
+                .bg(BRAND_BLUE)
+                .add_modifier(Modifier::BOLD)
+        } else if active {
+            Style::default()
+                .fg(Color::Blue)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::White)
+        };
 
-        for (offset, model) in display_models[start..end].iter().enumerate() {
-            let i = start + offset;
-            let selected = i == safe_selected;
-            let active = *model == current_model;
+        let suffix = if active { " (active)" } else { "" };
 
-            let prefix = if selected && model_focused {
-                " > "
-            } else {
-                "   "
-            };
-
-            let style = if selected && model_focused {
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(BRAND_BLUE)
-                    .add_modifier(Modifier::BOLD)
-            } else if active {
-                Style::default()
-                    .fg(Color::Blue)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(Color::White)
-            };
-
-            let suffix = if active { " (active)" } else { "" };
-
-            lines.push(Line::from(vec![
-                Span::styled(prefix, style),
-                Span::styled(*model, style),
-                Span::styled(suffix, Style::default().fg(Color::DarkGray)),
-            ]));
-        }
+        lines.push(Line::from(vec![
+            Span::styled(prefix, style),
+            Span::styled(*model, style),
+            Span::styled(suffix, Style::default().fg(Color::DarkGray)),
+        ]));
     }
 
     lines.push(Line::from(""));
@@ -2701,7 +2482,8 @@ fn render_model_selector(f: &mut Frame, app: &App, area: Rect) {
             1 => vec![("[Type]", "Base URL"), ("[Enter]", "Next")],
             2 => vec![("[Type]", "API Key"), ("[Enter]", "Next")],
             3 => vec![
-                ("[Type]", "Model name"),
+                ("[Type]", "Filter"),
+                ("[↑/↓]", "Select"),
                 ("[Enter]", "Confirm"),
             ],
             _ => vec![],

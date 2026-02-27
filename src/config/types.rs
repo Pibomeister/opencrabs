@@ -395,55 +395,23 @@ where
         return Ok(None);
     };
 
-    // Check if there are nested tables (named providers like [providers.custom.nvidia])
-    // alongside top-level keys (flat format like [providers.custom] with enabled/api_key).
-    // If both exist, extract the flat keys as "default" and parse named tables separately.
-    let table = match value.as_table() {
-        Some(t) => t,
-        None => return Ok(None),
-    };
-
-    let flat_keys = ["enabled", "api_key", "base_url", "default_model", "models"];
-    let has_flat = flat_keys.iter().any(|k| table.contains_key(*k));
-    let has_named = table.values().any(|v| v.is_table());
-
-    if has_flat && has_named {
-        // Mixed: flat "default" provider + named providers in same section
-        let mut map = BTreeMap::new();
-        let mut flat_table = toml::map::Map::new();
-        for key in &flat_keys {
-            if let Some(v) = table.get(*key) {
-                flat_table.insert(key.to_string(), v.clone());
-            }
-        }
-        let default_cfg: ProviderConfig =
-            toml::Value::Table(flat_table).try_into().map_err(de::Error::custom)?;
-        map.insert("default".to_string(), default_cfg);
-        for (name, val) in table {
-            if flat_keys.contains(&name.as_str()) {
-                continue;
-            }
-            if val.is_table() {
-                let cfg: ProviderConfig = val.clone().try_into().map_err(de::Error::custom)?;
-                map.insert(name.clone(), cfg);
-            }
-        }
-        Ok(Some(map))
-    } else if has_flat {
-        // Pure flat format — wrap as "default"
-        let config: ProviderConfig = toml::Value::Table(table.clone())
-            .try_into()
-            .map_err(de::Error::custom)?;
+    // If it has "enabled", "api_key", "base_url", "default_model", or "models" at top level,
+    // it's old flat format — wrap as "default"
+    if value.get("enabled").is_some()
+        || value.get("api_key").is_some()
+        || value.get("base_url").is_some()
+        || value.get("default_model").is_some()
+        || value.get("models").is_some()
+    {
+        let config: ProviderConfig = value.try_into().map_err(de::Error::custom)?;
         let mut map = BTreeMap::new();
         map.insert("default".to_string(), config);
-        Ok(Some(map))
-    } else {
-        // Pure named map format
-        let map: BTreeMap<String, ProviderConfig> = toml::Value::Table(table.clone())
-            .try_into()
-            .map_err(de::Error::custom)?;
-        Ok(if map.is_empty() { None } else { Some(map) })
+        return Ok(Some(map));
     }
+
+    // Otherwise parse as named map
+    let map: BTreeMap<String, ProviderConfig> = value.try_into().map_err(de::Error::custom)?;
+    Ok(if map.is_empty() { None } else { Some(map) })
 }
 
 /// Fallback provider configuration
@@ -609,12 +577,8 @@ pub fn save_keys(keys: &ProviderConfigs) -> Result<()> {
 ///
 /// # Example
 /// ```no_run
-/// # fn main() -> anyhow::Result<()> {
-/// use opencrabs::config::write_secret_key;
 /// write_secret_key("channels.telegram", "token", "123456:ABC...")?;
 /// // results in keys.toml: [channels.telegram] token = "123456:ABC..."
-/// # Ok(())
-/// # }
 /// ```
 pub fn write_secret_key(section: &str, key: &str, value: &str) -> Result<()> {
     // Sanitize: strip carriage returns, take only first token (reject pasted URLs/junk after key)
@@ -692,41 +656,33 @@ fn load_keys_from_file() -> Result<KeysFile> {
 /// Merge API keys from keys.toml into existing provider configs
 /// Keys from keys.toml override values in config.toml
 fn merge_provider_keys(mut base: ProviderConfigs, keys: ProviderConfigs) -> ProviderConfigs {
-    // Guard: never merge the sentinel placeholder that /models uses internally
-    let is_real_key = |k: &str| !k.is_empty() && k != "__EXISTING_KEY__";
-
     // Merge each provider's api_key if present in keys
     if let Some(k) = keys.anthropic
         && let Some(key) = k.api_key
-        && is_real_key(&key)
     {
         let entry = base.anthropic.get_or_insert_with(ProviderConfig::default);
         entry.api_key = Some(key);
     }
     if let Some(k) = keys.openai
         && let Some(key) = k.api_key
-        && is_real_key(&key)
     {
         let entry = base.openai.get_or_insert_with(ProviderConfig::default);
         entry.api_key = Some(key);
     }
     if let Some(k) = keys.openrouter
         && let Some(key) = k.api_key
-        && is_real_key(&key)
     {
         let entry = base.openrouter.get_or_insert_with(ProviderConfig::default);
         entry.api_key = Some(key);
     }
     if let Some(k) = keys.minimax
         && let Some(key) = k.api_key
-        && is_real_key(&key)
     {
         let entry = base.minimax.get_or_insert_with(ProviderConfig::default);
         entry.api_key = Some(key);
     }
     if let Some(k) = keys.gemini
         && let Some(key) = k.api_key
-        && is_real_key(&key)
     {
         let entry = base.gemini.get_or_insert_with(ProviderConfig::default);
         entry.api_key = Some(key);
@@ -734,9 +690,7 @@ fn merge_provider_keys(mut base: ProviderConfigs, keys: ProviderConfigs) -> Prov
     if let Some(custom_keys) = keys.custom {
         let base_customs = base.custom.get_or_insert_with(BTreeMap::new);
         for (name, key_cfg) in custom_keys {
-            if let Some(key) = key_cfg.api_key
-                && is_real_key(&key)
-            {
+            if let Some(key) = key_cfg.api_key {
                 let entry = base_customs.entry(name).or_default();
                 entry.api_key = Some(key);
             }

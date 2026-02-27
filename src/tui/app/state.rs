@@ -237,8 +237,6 @@ pub struct App {
     pub is_processing: bool,
     pub processing_started_at: Option<std::time::Instant>,
     pub streaming_response: Option<String>,
-    /// Reasoning/thinking content from providers like MiniMax (display-only, cleared on complete)
-    pub streaming_reasoning: Option<String>,
     pub error_message: Option<String>,
     /// Set to true when IntermediateText arrives during the current response cycle.
     /// Reset to false at the start of each new send_message call.
@@ -295,12 +293,8 @@ pub struct App {
     pub model_selector_showing_providers: bool,
     pub model_selector_provider_selected: usize,
     pub model_selector_api_key: String,
-    /// True when the provider already has an API key in config (don't overwrite on save)
-    pub model_selector_has_existing_key: bool,
     pub model_selector_base_url: String,
     pub model_selector_custom_model: String,
-    /// Custom provider name (from config, e.g. "nvidia", "default")
-    pub model_selector_custom_name: String,
     /// Focused field: 0=provider, 1=api_key, 2=model
     pub model_selector_focused_field: usize,
     pub model_selector_filter: String,
@@ -409,7 +403,6 @@ impl App {
             is_processing: false,
             processing_started_at: None,
             streaming_response: None,
-            streaming_reasoning: None,
             error_message: None,
             intermediate_text_received: false,
             animation_frame: 0,
@@ -437,10 +430,8 @@ impl App {
             model_selector_showing_providers: false,
             model_selector_provider_selected: 0,
             model_selector_api_key: String::new(),
-            model_selector_has_existing_key: false,
             model_selector_base_url: String::new(),
             model_selector_custom_model: String::new(),
-            model_selector_custom_name: String::new(),
             model_selector_focused_field: 0,
             model_selector_filter: String::new(),
             input_history: Self::load_history(),
@@ -676,30 +667,10 @@ impl App {
             })
         });
 
-        // Preserve existing callbacks from the current agent service
-        let progress_callback = self.agent_service.progress_callback().clone();
-        let message_queue_callback = self.agent_service.message_queue_callback().clone();
-        let sudo_callback = self.agent_service.sudo_callback().clone();
-        let working_dir = self
-            .agent_service
-            .working_directory()
-            .read()
-            .expect("working_directory lock poisoned")
-            .clone();
-        let brain_path = self.agent_service.brain_path().clone();
-
-        // Create new agent service with new provider — preserve ALL callbacks
+        // Create new agent service with new provider, system brain, and approval callback
         let mut new_agent_service = AgentService::new(provider, context)
             .with_tool_registry(tool_registry)
-            .with_approval_callback(Some(approval_callback))
-            .with_progress_callback(progress_callback)
-            .with_message_queue_callback(message_queue_callback)
-            .with_sudo_callback(sudo_callback)
-            .with_working_directory(working_dir);
-
-        if let Some(bp) = brain_path {
-            new_agent_service = new_agent_service.with_brain_path(bp);
-        }
+            .with_approval_callback(Some(approval_callback));
 
         // Add system brain if it exists
         if let Some(brain) = system_brain {
@@ -807,15 +778,12 @@ impl App {
                                 let _ = sender.send(TuiEvent::ModelSelectorModelsFetched(models));
                             });
                         }
-                        // Custom: field 1 = base URL, field 2 = API key, field 3 = model
+                        // Custom: field 1 = base URL, field 2 = API key
                         (1, true) => {
                             self.model_selector_base_url.push_str(&text);
                         }
                         (2, true) => {
                             self.model_selector_api_key.push_str(&text);
-                        }
-                        (3, true) => {
-                            self.model_selector_custom_model.push_str(&text);
                         }
                         _ => {}
                     }
@@ -826,16 +794,6 @@ impl App {
             }
             TuiEvent::ResponseChunk(chunk) => {
                 self.append_streaming_chunk(chunk);
-            }
-            TuiEvent::ReasoningChunk(text) => {
-                if let Some(ref mut existing) = self.streaming_reasoning {
-                    existing.push_str(&text);
-                } else {
-                    self.streaming_reasoning = Some(text);
-                }
-                if self.auto_scroll {
-                    self.scroll_offset = 0;
-                }
             }
             TuiEvent::ResponseComplete(response) => {
                 self.complete_response(response).await?;
@@ -913,7 +871,7 @@ impl App {
                     self.scroll_offset = 0;
                 }
             }
-            TuiEvent::IntermediateText(text, reasoning) => {
+            TuiEvent::IntermediateText(text) => {
                 tracing::info!(
                     "[TUI] IntermediateText: len={} active_group={} streaming={}",
                     text.len(),
@@ -923,12 +881,8 @@ impl App {
                 // Reset timer for next thinking phase
                 self.processing_started_at = Some(std::time::Instant::now());
 
-                // Capture reasoning from either the event or the streaming accumulator
-                let reasoning_details = reasoning.or_else(|| self.streaming_reasoning.take());
-
                 // Clear streaming response - text is now going to be a permanent message
                 self.streaming_response = None;
-                self.streaming_reasoning = None;
                 self.intermediate_text_received = true;
 
                 // Check if there was a queued message that was just processed
@@ -987,7 +941,7 @@ impl App {
                     cost: None,
                     approval: None,
                     approve_menu: None,
-                    details: reasoning_details,
+                    details: None,
                     expanded: false,
                     tool_group: None,
                     plan_approval: None,
@@ -1060,7 +1014,6 @@ impl App {
                 self.display_token_count = 0;
                 // Reset streaming state so post-compaction tool calls render cleanly
                 self.streaming_response = None;
-                self.streaming_reasoning = None;
                 self.active_tool_group = None;
 
                 // Brief status notice
@@ -1428,13 +1381,7 @@ impl App {
         self.is_processing = false;
         self.processing_started_at = None;
         self.streaming_response = None;
-        self.streaming_reasoning = None;
         self.cancel_token = None;
-        self.escape_pending_at = None;
-        // Preserve context token count from real-time updates if we never got a complete response
-        if self.last_input_tokens.is_none() && self.display_token_count > 0 {
-            self.last_input_tokens = Some(self.display_token_count as u32);
-        }
         // Deny any pending approvals so agent callbacks don't hang, then remove
         for msg in &mut self.messages {
             if let Some(ref mut approval) = msg.approval

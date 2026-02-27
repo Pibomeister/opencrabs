@@ -14,7 +14,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Duration;
-use tracing::{info, warn, error, debug};
+use tracing::{debug, error, info, warn};
 
 /// Classification of errors for healing strategy selection
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -50,7 +50,8 @@ impl ErrorCategory {
         if msg_lower.contains("timeout")
             || msg_lower.contains("timed out")
             || msg_lower.contains("took too long")
-            || msg_lower.contains("deadline exceeded") {
+            || msg_lower.contains("deadline exceeded")
+        {
             return ErrorCategory::Timeout;
         }
 
@@ -60,7 +61,8 @@ impl ErrorCategory {
             || msg_lower.contains("dns")
             || msg_lower.contains("refused")
             || msg_lower.contains("reset")
-            || msg_lower.contains("unreachable") {
+            || msg_lower.contains("unreachable")
+        {
             return ErrorCategory::Connection;
         }
 
@@ -68,7 +70,8 @@ impl ErrorCategory {
         if msg_lower.contains("rate limit")
             || msg_lower.contains("too many requests")
             || msg_lower.contains("429")
-            || msg_lower.contains("throttle") {
+            || msg_lower.contains("throttle")
+        {
             return ErrorCategory::RateLimit;
         }
 
@@ -77,7 +80,8 @@ impl ErrorCategory {
             || msg_lower.contains("element not found")
             || msg_lower.contains("no such element")
             || msg_lower.contains("not visible")
-            || msg_lower.contains("click intercepted") {
+            || msg_lower.contains("click intercepted")
+        {
             return ErrorCategory::SelectorNotFound;
         }
 
@@ -87,7 +91,8 @@ impl ErrorCategory {
             || msg_lower.contains("invalid api key")
             || msg_lower.contains("forbidden")
             || msg_lower.contains("401")
-            || msg_lower.contains("403") {
+            || msg_lower.contains("403")
+        {
             return ErrorCategory::Authentication;
         }
 
@@ -95,7 +100,8 @@ impl ErrorCategory {
         if msg_lower.contains("not found")
             || msg_lower.contains("404")
             || msg_lower.contains("does not exist")
-            || msg_lower.contains("no such file") {
+            || msg_lower.contains("no such file")
+        {
             return ErrorCategory::NotFound;
         }
 
@@ -103,7 +109,8 @@ impl ErrorCategory {
         if msg_lower.contains("permission")
             || msg_lower.contains("denied")
             || msg_lower.contains("access denied")
-            || msg_lower.contains("eacces") {
+            || msg_lower.contains("eacces")
+        {
             return ErrorCategory::PermissionDenied;
         }
 
@@ -112,7 +119,8 @@ impl ErrorCategory {
             || msg_lower.contains("502")
             || msg_lower.contains("503")
             || msg_lower.contains("504")
-            || msg_lower.contains("internal server") {
+            || msg_lower.contains("internal server")
+        {
             return ErrorCategory::ServerError;
         }
 
@@ -120,7 +128,8 @@ impl ErrorCategory {
         if msg_lower.contains("invalid")
             || msg_lower.contains("malformed")
             || msg_lower.contains("parse error")
-            || msg_lower.contains("400") {
+            || msg_lower.contains("400")
+        {
             return ErrorCategory::InvalidInput;
         }
 
@@ -170,17 +179,11 @@ pub enum ToolHealingStrategy {
         simplified_command: String,
     },
     /// Add error handling or fallback
-    AddFallback {
-        fallback_value: String,
-    },
+    AddFallback { fallback_value: String },
     /// Skip the failing step
-    SkipStep {
-        reason: String,
-    },
+    SkipStep { reason: String },
     /// No healing possible
-    NoHealing {
-        reason: String,
-    },
+    NoHealing { reason: String },
 }
 
 /// Self-healing strategy for LLM calls
@@ -215,9 +218,7 @@ pub enum LlmHealingStrategy {
     /// Disable streaming
     DisableStreaming,
     /// No healing possible
-    NoHealing {
-        reason: String,
-    },
+    NoHealing { reason: String },
 }
 
 /// Record of a self-healing attempt
@@ -240,11 +241,7 @@ pub struct HealingAttempt {
 }
 
 impl HealingAttempt {
-    pub fn new(
-        original_error: String,
-        error_category: ErrorCategory,
-        strategy: &str,
-    ) -> Self {
+    pub fn new(original_error: String, error_category: ErrorCategory, strategy: &str) -> Self {
         Self {
             timestamp: chrono::Utc::now().to_rfc3339(),
             original_error,
@@ -328,8 +325,11 @@ impl SelfHealer {
     /// Analyze an error and determine the appropriate healing strategy for tools
     pub fn analyze_tool_error(&self, error: &str, context: &HealingContext) -> ToolHealingStrategy {
         let category = ErrorCategory::classify(error);
-        
-        info!("Analyzing tool error: category={:?}, error={}", category, error);
+
+        info!(
+            "Analyzing tool error: category={:?}, error={}",
+            category, error
+        );
 
         match category {
             ErrorCategory::Timeout => {
@@ -363,16 +363,12 @@ impl SelfHealer {
                     reason: "Selector not found, waiting for element".to_string(),
                 }
             }
-            ErrorCategory::PermissionDenied => {
-                ToolHealingStrategy::NoHealing {
-                    reason: "Permission errors require manual intervention".to_string(),
-                }
-            }
-            ErrorCategory::Authentication => {
-                ToolHealingStrategy::NoHealing {
-                    reason: "Authentication errors require manual intervention".to_string(),
-                }
-            }
+            ErrorCategory::PermissionDenied => ToolHealingStrategy::NoHealing {
+                reason: "Permission errors require manual intervention".to_string(),
+            },
+            ErrorCategory::Authentication => ToolHealingStrategy::NoHealing {
+                reason: "Authentication errors require manual intervention".to_string(),
+            },
             _ => {
                 // For unknown errors, try with backoff
                 ToolHealingStrategy::RetryWithBackoff {
@@ -385,10 +381,17 @@ impl SelfHealer {
     }
 
     /// Analyze an error and determine the appropriate healing strategy for LLM calls
-    pub fn analyze_llm_error(&self, error: &str, context: &LlmHealingContext) -> LlmHealingStrategy {
+    pub fn analyze_llm_error(
+        &self,
+        error: &str,
+        context: &LlmHealingContext,
+    ) -> LlmHealingStrategy {
         let category = ErrorCategory::classify(error);
-        
-        info!("Analyzing LLM error: category={:?}, error={}", category, error);
+
+        info!(
+            "Analyzing LLM error: category={:?}, error={}",
+            category, error
+        );
 
         match category {
             ErrorCategory::Timeout => {
@@ -407,7 +410,9 @@ impl SelfHealer {
             }
             ErrorCategory::NotFound => {
                 // Context length exceeded - reduce context
-                if error.to_lowercase().contains("context") || error.to_lowercase().contains("token") {
+                if error.to_lowercase().contains("context")
+                    || error.to_lowercase().contains("token")
+                {
                     LlmHealingStrategy::ReduceContext {
                         removed_messages: 5,
                         reason: "Context length exceeded".to_string(),
@@ -425,13 +430,11 @@ impl SelfHealer {
                     reason: "Invalid input - prompt may be malformed".to_string(),
                 }
             }
-            _ => {
-                LlmHealingStrategy::RetryWithBackoff {
-                    attempt: context.attempt,
-                    max_attempts: self.max_attempts,
-                    delay_ms: self.default_wait_ms,
-                }
-            }
+            _ => LlmHealingStrategy::RetryWithBackoff {
+                attempt: context.attempt,
+                max_attempts: self.max_attempts,
+                delay_ms: self.default_wait_ms,
+            },
         }
     }
 
@@ -455,7 +458,7 @@ impl SelfHealer {
     pub fn apply_tool_strategy(
         &self,
         strategy: &ToolHealingStrategy,
-        original_input: & serde_json::Value,
+        original_input: &serde_json::Value,
     ) -> (serde_json::Value, Option<Duration>) {
         match strategy {
             ToolHealingStrategy::ExtendTimeout { new_timeout, .. } => {
@@ -465,9 +468,10 @@ impl SelfHealer {
                 }
                 (input, None)
             }
-            ToolHealingStrategy::RetryWithBackoff { delay_ms, .. } => {
-                (original_input.clone(), Some(Duration::from_millis(*delay_ms)))
-            }
+            ToolHealingStrategy::RetryWithBackoff { delay_ms, .. } => (
+                original_input.clone(),
+                Some(Duration::from_millis(*delay_ms)),
+            ),
             ToolHealingStrategy::AlternativeSelector {
                 alternative_selectors,
                 current_index,
@@ -482,10 +486,15 @@ impl SelfHealer {
                 }
                 (input, Some(Duration::from_millis(500))) // Brief wait for element
             }
-            ToolHealingStrategy::AddWait { wait_duration_ms, .. } => {
-                (original_input.clone(), Some(Duration::from_millis(*wait_duration_ms)))
-            }
-            ToolHealingStrategy::SimplifyCommand { simplified_command, .. } => {
+            ToolHealingStrategy::AddWait {
+                wait_duration_ms, ..
+            } => (
+                original_input.clone(),
+                Some(Duration::from_millis(*wait_duration_ms)),
+            ),
+            ToolHealingStrategy::SimplifyCommand {
+                simplified_command, ..
+            } => {
                 let mut input = original_input.clone();
                 if let Some(obj) = input.as_object_mut() {
                     obj.insert("command".to_string(), serde_json::json!(simplified_command));
@@ -509,19 +518,31 @@ impl SelfHealer {
         original_messages: &[serde_json::Value],
     ) -> (Vec<serde_json::Value>, Option<Duration>, Option<String>) {
         match strategy {
-            LlmHealingStrategy::ExtendTimeout { new_timeout_secs, .. } => {
-                (original_messages.to_vec(), None, Some(new_timeout_secs.to_string()))
-            }
-            LlmHealingStrategy::RetryWithBackoff { delay_ms, .. } => {
-                (original_messages.to_vec(), Some(Duration::from_millis(*delay_ms)), None)
-            }
+            LlmHealingStrategy::ExtendTimeout {
+                new_timeout_secs, ..
+            } => (
+                original_messages.to_vec(),
+                None,
+                Some(new_timeout_secs.to_string()),
+            ),
+            LlmHealingStrategy::RetryWithBackoff { delay_ms, .. } => (
+                original_messages.to_vec(),
+                Some(Duration::from_millis(*delay_ms)),
+                None,
+            ),
             LlmHealingStrategy::SimplifyPrompt { reason, .. } => {
                 warn!("Simplifying prompt due to: {}", reason);
                 // For now, just return original - caller should implement simplification
                 (original_messages.to_vec(), None, None)
             }
-            LlmHealingStrategy::ReduceContext { removed_messages, reason } => {
-                warn!("Reducing context by {} messages due to: {}", removed_messages, reason);
+            LlmHealingStrategy::ReduceContext {
+                removed_messages,
+                reason,
+            } => {
+                warn!(
+                    "Reducing context by {} messages due to: {}",
+                    removed_messages, reason
+                );
                 let new_messages: Vec<_> = original_messages
                     .iter()
                     .skip(*removed_messages)
@@ -529,12 +550,16 @@ impl SelfHealer {
                     .collect();
                 (new_messages, None, None)
             }
-            LlmHealingStrategy::UseFasterModel { fallback_model, .. } => {
-                (original_messages.to_vec(), None, Some(fallback_model.clone()))
-            }
-            LlmHealingStrategy::DisableStreaming => {
-                (original_messages.to_vec(), None, Some("streaming_disabled".to_string()))
-            }
+            LlmHealingStrategy::UseFasterModel { fallback_model, .. } => (
+                original_messages.to_vec(),
+                None,
+                Some(fallback_model.clone()),
+            ),
+            LlmHealingStrategy::DisableStreaming => (
+                original_messages.to_vec(),
+                None,
+                Some("streaming_disabled".to_string()),
+            ),
             LlmHealingStrategy::NoHealing { reason } => {
                 error!("No healing possible: {}", reason);
                 (original_messages.to_vec(), None, None)
@@ -647,7 +672,7 @@ where
         // Analyze error if this isn't the first attempt
         if attempt > 0 {
             let strategy = healer.analyze_tool_error(&last_error, &attempt_context);
-            
+
             info!(
                 "Self-healing attempt {}: strategy={:?}",
                 attempt + 1,
@@ -686,7 +711,7 @@ where
             Err(e) => {
                 last_error = e;
                 attempt += 1;
-                
+
                 // If no healing possible, return error
                 let strategy = healer.analyze_tool_error(&last_error, &attempt_context);
                 if matches!(strategy, ToolHealingStrategy::NoHealing { .. }) {
@@ -748,7 +773,7 @@ mod tests {
         assert!(ErrorCategory::Connection.is_retryable());
         assert!(ErrorCategory::RateLimit.is_retryable());
         assert!(ErrorCategory::ServerError.is_retryable());
-        
+
         assert!(!ErrorCategory::SelectorNotFound.is_retryable());
         assert!(!ErrorCategory::Authentication.is_retryable());
         assert!(!ErrorCategory::PermissionDenied.is_retryable());
@@ -766,7 +791,7 @@ mod tests {
         let ctx = HealingContext::new(1, "bash", 30)
             .with_selector("#submit-button")
             .with_command("ls -la");
-        
+
         assert_eq!(ctx.attempt, 1);
         assert_eq!(ctx.tool_name, "bash");
         assert_eq!(ctx.timeout_secs, 30);
@@ -776,9 +801,8 @@ mod tests {
 
     #[test]
     fn test_llm_healing_context() {
-        let ctx = LlmHealingContext::new(0, "claude-3-sonnet", 60, 5000)
-            .with_streaming(false);
-        
+        let ctx = LlmHealingContext::new(0, "claude-3-sonnet", 60, 5000).with_streaming(false);
+
         assert_eq!(ctx.attempt, 0);
         assert_eq!(ctx.model, "claude-3-sonnet");
         assert_eq!(ctx.timeout_secs, 60);
@@ -793,12 +817,12 @@ mod tests {
             original_timeout: 30,
             new_timeout: 60,
         };
-        
+
         let input = serde_json::json!({
             "command": "ls",
             "timeout_secs": 30
         });
-        
+
         let (new_input, wait) = healer.apply_tool_strategy(&strategy, &input);
         assert_eq!(new_input["timeout_secs"], 60);
         assert!(wait.is_none());
@@ -812,10 +836,10 @@ mod tests {
             max_attempts: 3,
             delay_ms: 1000,
         };
-        
+
         let input = serde_json::json!({"command": "ls"});
         let (_, wait) = healer.apply_tool_strategy(&strategy, &input);
-        
+
         assert!(wait.is_some());
         assert_eq!(wait.unwrap().as_millis(), 1000);
     }
@@ -823,16 +847,16 @@ mod tests {
     #[test]
     fn test_healing_log() {
         let mut healer = SelfHealer::default();
-        
+
         let attempt = HealingAttempt::new(
             "Connection refused".to_string(),
             ErrorCategory::Connection,
             "RetryWithBackoff",
         );
-        
+
         healer.log_attempt(attempt);
         assert_eq!(healer.get_log().len(), 1);
-        
+
         healer.clear_log();
         assert!(healer.get_log().is_empty());
     }

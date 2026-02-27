@@ -16,13 +16,12 @@ pub(crate) async fn cmd_chat(
         brain::{
             agent::AgentService,
             tools::{
-                bash::BashTool, brave_search::BraveSearchTool, code_exec::CodeExecTool,
-                agent_manager::AgentManagerTool,
-                config_tool::ConfigTool, context::ContextTool, doc_parser::DocParserTool,
-                edit::EditTool, exa_search::ExaSearchTool, glob::GlobTool, grep::GrepTool,
-                http::HttpClientTool, ls::LsTool, memory_search::MemorySearchTool,
-                notebook::NotebookEditTool, plan_tool::PlanTool, read::ReadTool,
-                registry::ToolRegistry, session_search::SessionSearchTool,
+                agent_manager::AgentManagerTool, bash::BashTool, brave_search::BraveSearchTool,
+                code_exec::CodeExecTool, config_tool::ConfigTool, context::ContextTool,
+                doc_parser::DocParserTool, edit::EditTool, exa_search::ExaSearchTool,
+                glob::GlobTool, grep::GrepTool, http::HttpClientTool, ls::LsTool,
+                memory_search::MemorySearchTool, notebook::NotebookEditTool, plan_tool::PlanTool,
+                read::ReadTool, registry::ToolRegistry, session_search::SessionSearchTool,
                 slash_command::SlashCommandTool, task::TaskTool, web_search::WebSearchTool,
                 write::WriteTool,
             },
@@ -265,8 +264,8 @@ pub(crate) async fn cmd_chat(
                 success,
                 summary,
             }),
-            ProgressEvent::IntermediateText { text, reasoning } => {
-                progress_sender.send(TuiEvent::IntermediateText(text, reasoning))
+            ProgressEvent::IntermediateText { text } => {
+                progress_sender.send(TuiEvent::IntermediateText(text))
             }
             ProgressEvent::StreamingChunk { text } => {
                 progress_sender.send(TuiEvent::ResponseChunk(text))
@@ -281,9 +280,6 @@ pub(crate) async fn cmd_chat(
             }
             ProgressEvent::TokenCount(count) => {
                 progress_sender.send(TuiEvent::TokenCountUpdated(count))
-            }
-            ProgressEvent::ReasoningChunk { text } => {
-                progress_sender.send(TuiEvent::ReasoningChunk(text))
             }
         };
         if let Err(e) = result {

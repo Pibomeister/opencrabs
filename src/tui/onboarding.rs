@@ -51,7 +51,7 @@ pub const PROVIDERS: &[ProviderInfo] = &[
     ProviderInfo {
         name: "Custom OpenAI-Compatible",
         models: &[],
-        key_label: "API Key",
+        key_label: "Base URL",
         help_lines: &["Enter your own API endpoint"],
     },
 ];
@@ -1499,11 +1499,9 @@ impl OnboardingWizard {
                     self.custom_provider_name.pop();
                 }
                 KeyCode::Enter | KeyCode::Tab => {
-                    // Default to "default" if empty, always lowercase for config consistency
+                    // Default to "default" if empty
                     if self.custom_provider_name.is_empty() {
                         self.custom_provider_name = "default".to_string();
-                    } else {
-                        self.custom_provider_name = self.custom_provider_name.to_lowercase();
                     }
                     self.auth_field = AuthField::CustomBaseUrl;
                 }
@@ -2668,12 +2666,16 @@ Respond with EXACTLY six sections using these delimiters. No extra text before t
         for section in &all_provider_sections {
             let _ = Config::write_key(section, "enabled", "false");
         }
-        // Disable all custom providers
+        // Disable all custom providers (flat and named)
         if let Ok(config) = Config::load()
             && let Some(customs) = &config.providers.custom
         {
             for name in customs.keys() {
-                let section = format!("providers.custom.{}", name);
+                let section = if name == "default" {
+                    "providers.custom".to_string()
+                } else {
+                    format!("providers.custom.{}", name)
+                };
                 let _ = Config::write_key(&section, "enabled", "false");
             }
         }
@@ -2687,11 +2689,19 @@ Respond with EXACTLY six sections using these delimiters. No extra text before t
             3 => "providers.openrouter",
             4 => "providers.minimax",
             5 => {
-                custom_section = format!("providers.custom.{}", self.custom_provider_name);
+                custom_section = if self.custom_provider_name == "default" {
+                    "providers.custom".to_string()
+                } else {
+                    format!("providers.custom.{}", self.custom_provider_name)
+                };
                 &custom_section
             }
             _ => {
-                custom_section = format!("providers.custom.{}", self.custom_provider_name);
+                custom_section = if self.custom_provider_name == "default" {
+                    "providers.custom".to_string()
+                } else {
+                    format!("providers.custom.{}", self.custom_provider_name)
+                };
                 &custom_section
             }
         };

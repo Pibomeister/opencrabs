@@ -264,11 +264,7 @@ impl AgentService {
     }
 
     /// Get the current working directory
-<<<<<<< HEAD
     pub fn get_working_directory(&self) -> std::path::PathBuf {
-=======
-    pub fn working_directory(&self) -> std::path::PathBuf {
->>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
         self.working_directory
             .read()
             .expect("working_directory lock poisoned")
@@ -545,10 +541,7 @@ impl AgentService {
                                 "Context compaction failed: {}. Continuing with current context.",
                                 e
                             ),
-<<<<<<< HEAD
                             reasoning: None,
-=======
->>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
                         });
                     }
                 }
@@ -930,7 +923,6 @@ impl AgentService {
                 if iteration > 0 {
                     tracing::info!("Agent completed after {} tool iterations", iteration);
                     // Emit final text so TUI persists it as a permanent message
-<<<<<<< HEAD
                     if !iteration_text.is_empty()
                         && let Some(ref cb) = self.progress_callback
                     {
@@ -938,14 +930,6 @@ impl AgentService {
                             text: iteration_text,
                             reasoning: reasoning_text,
                         });
-=======
-                    if !iteration_text.is_empty() {
-                        if let Some(ref cb) = self.progress_callback {
-                            cb(ProgressEvent::IntermediateText {
-                                text: iteration_text,
-                            });
-                        }
->>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
                     }
                 } else {
                     tracing::info!("Agent responded with text only (no tool calls)");
@@ -960,10 +944,7 @@ impl AgentService {
             {
                 cb(ProgressEvent::IntermediateText {
                     text: iteration_text,
-<<<<<<< HEAD
                     reasoning: reasoning_text,
-=======
->>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
                 });
             }
 
@@ -972,13 +953,6 @@ impl AgentService {
             let current_call_signature = tool_uses
                 .iter()
                 .map(|(_, name, input)| {
-<<<<<<< HEAD
-                    let input_str = serde_json::to_string(input).unwrap_or_default();
-                    let hash: u64 = input_str
-                        .bytes()
-                        .fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64));
-                    format!("{}:{:x}", name, hash)
-=======
                     match name.as_str() {
                         "plan" => {
                             // Extract operation from plan tool input
@@ -1084,7 +1058,6 @@ impl AgentService {
                         // Other tools: just use name
                         _ => name.to_string(),
                     }
->>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
                 })
                 .collect::<Vec<_>>()
                 .join(",");
@@ -1518,7 +1491,6 @@ impl AgentService {
                 tracing::info!("Injecting queued user message between tool iterations");
                 let injected = Message::user(queued_msg.clone());
                 context.add_message(injected);
-<<<<<<< HEAD
 
                 // Save to database so conversation history stays consistent
                 let _ = message_service
@@ -1546,12 +1518,6 @@ impl AgentService {
                 );
                 let _ = session_service
                     .update_session_usage(session_id, partial_tokens as i32, partial_cost)
-=======
-
-                // Save to database so conversation history stays consistent
-                let _ = message_service
-                    .create_message(session_id, "user".to_string(), queued_msg)
->>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
                     .await;
             }
         }
@@ -1676,12 +1642,8 @@ impl AgentService {
         &self,
         request: LLMRequest,
         cancel_token: Option<&CancellationToken>,
-<<<<<<< HEAD
     ) -> std::result::Result<(LLMResponse, Option<String>), crate::brain::provider::ProviderError>
     {
-=======
-    ) -> std::result::Result<LLMResponse, crate::brain::provider::ProviderError> {
->>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
         use crate::brain::provider::{ContentDelta, StreamEvent, TokenUsage};
         use futures::StreamExt;
 
@@ -1825,7 +1787,6 @@ impl AgentService {
             .filter(|b| !matches!(b, ContentBlock::Text { text } if text.is_empty()))
             .collect();
 
-<<<<<<< HEAD
         let reasoning = if reasoning_buf.is_empty() {
             None
         } else {
@@ -1850,24 +1811,6 @@ impl AgentService {
             },
             reasoning,
         ))
-=======
-        Ok(LLMResponse {
-            id,
-            // Some providers (e.g. MiniMax) don't include the model name in stream chunks.
-            // Fall back to the request model so pricing lookup never gets an empty string.
-            model: if model.is_empty() {
-                request_model
-            } else {
-                model
-            },
-            content: content_blocks,
-            stop_reason,
-            usage: TokenUsage {
-                input_tokens,
-                output_tokens,
-            },
-        })
->>>>>>> cedf238 (fix: robust OpenAI-compatible SSE streaming)
     }
 
     /// Trim DB messages to fit within the context budget.
@@ -2859,7 +2802,10 @@ mod tests {
         let request = LLMRequest::new("mock-model".to_string(), vec![Message::user("Hello")]);
 
         let (response, reasoning) = agent_service.stream_complete(request, None).await.unwrap();
-        assert!(reasoning.is_none(), "mock provider should not produce reasoning");
+        assert!(
+            reasoning.is_none(),
+            "mock provider should not produce reasoning"
+        );
         assert_eq!(response.model, "mock-model");
         assert!(!response.content.is_empty());
 
@@ -2885,7 +2831,10 @@ mod tests {
         let request = LLMRequest::new("mock-model".to_string(), vec![Message::user("Use a tool")]);
 
         let (response, reasoning) = agent_service.stream_complete(request, None).await.unwrap();
-        assert!(reasoning.is_none(), "mock provider should not produce reasoning");
+        assert!(
+            reasoning.is_none(),
+            "mock provider should not produce reasoning"
+        );
 
         // First call to MockProviderWithTools returns text + tool_use
         let text_blocks: Vec<_> = response
@@ -2935,7 +2884,10 @@ mod tests {
         let request = LLMRequest::new("mock-model".to_string(), vec![Message::user("Hello")]);
 
         let (response, reasoning) = agent_service.stream_complete(request, None).await.unwrap();
-        assert!(reasoning.is_none(), "mock provider should not produce reasoning");
+        assert!(
+            reasoning.is_none(),
+            "mock provider should not produce reasoning"
+        );
         assert!(!response.content.is_empty(), "response should have content");
 
         let chunks = chunks_received.lock().unwrap();

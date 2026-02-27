@@ -88,7 +88,7 @@ impl ToolCircuitBreaker {
     /// Record a successful execution
     pub fn record_success(&mut self, config: &CircuitBreakerConfig) {
         self.last_execution_start = None;
-        
+
         match self.state {
             CircuitState::Closed => {
                 // Reset failure count on success
@@ -115,7 +115,7 @@ impl ToolCircuitBreaker {
     /// Record a failed execution
     pub fn record_failure(&mut self, config: &CircuitBreakerConfig) {
         self.last_execution_start = None;
-        
+
         match self.state {
             CircuitState::Closed => {
                 self.failure_count += 1;
@@ -228,10 +228,10 @@ impl CircuitBreakerManager {
     /// Record that execution started
     pub fn execution_started(&mut self, tool_name: &str) {
         // Get or create the breaker
-        self.breakers.entry(tool_name.to_string()).or_insert_with(|| {
-            ToolCircuitBreaker::new()
-        });
-        
+        self.breakers
+            .entry(tool_name.to_string())
+            .or_insert_with(|| ToolCircuitBreaker::new());
+
         if let Some(breaker) = self.breakers.get_mut(tool_name) {
             breaker.execution_started();
         }
@@ -288,7 +288,10 @@ impl CircuitBreakerManager {
                     CircuitState::Open => "open",
                     CircuitState::HalfOpen => "half-open",
                 };
-                (name.clone(), format!("{} (failures: {})", state, breaker.failure_count))
+                (
+                    name.clone(),
+                    format!("{} (failures: {})", state, breaker.failure_count),
+                )
             })
             .collect()
     }

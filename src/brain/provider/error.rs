@@ -73,8 +73,7 @@ impl ProviderError {
                 // Explicitly check for timeout and connection errors
                 e.is_timeout() || e.is_connect() || e.is_request()
             }
-            | ProviderError::RateLimitExceeded(_)
-            | ProviderError::Timeout(_) => true,
+            ProviderError::RateLimitExceeded(_) | ProviderError::Timeout(_) => true,
             // HTTP 429 is also retryable
             ProviderError::ApiError { status, .. } => *status >= 500 || *status == 429,
             _ => false,

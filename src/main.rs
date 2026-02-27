@@ -9,10 +9,10 @@ use tokio::sync::broadcast;
 async fn main() -> Result<()> {
     // Set up panic handler for graceful recovery
     let (panic_tx, _panic_rx) = broadcast::channel::<String>(1);
-    
+
     // Store the original panic hook
     let original_hook = panic::take_hook();
-    
+
     // Set up our custom panic handler
     panic::set_hook(Box::new(move |panic_info| {
         let message = if let Some(s) = panic_info.payload().downcast_ref::<&str>() {
@@ -22,25 +22,25 @@ async fn main() -> Result<()> {
         } else {
             "Unknown panic".to_string()
         };
-        
+
         let location = if let Some(loc) = panic_info.location() {
             format!("{}:{}:{}", loc.file(), loc.line(), loc.column())
         } else {
             "unknown location".to_string()
         };
-        
+
         // Log the panic
         eprintln!("[PANIC] {} at {}", message, location);
-        
+
         // Try to send panic notification (non-blocking)
         let _ = panic_tx.send(format!("[PANIC] {} at {}", message, location));
-        
+
         // Call the original hook (logs to file)
         original_hook(panic_info);
-        
+
         // Give logging a moment to flush
         std::thread::sleep(std::time::Duration::from_millis(100));
-        
+
         // Exit with error code to trigger restart
         process::exit(1);
     }));

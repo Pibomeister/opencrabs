@@ -606,26 +606,7 @@ impl App {
                         }
                         self.is_processing = false;
                         self.processing_started_at = None;
-                        // Preserve partial streaming response as a message before clearing
-                        if let Some(text) = self.streaming_response.take()
-                            && !text.trim().is_empty()
-                        {
-                            self.messages.push(DisplayMessage {
-                                id: Uuid::new_v4(),
-                                role: "assistant".to_string(),
-                                content: text,
-                                timestamp: chrono::Utc::now(),
-                                token_count: None,
-                                cost: None,
-                                approval: None,
-                                approve_menu: None,
-                                details: None,
-                                expanded: false,
-                                tool_group: None,
-                                plan_approval: None,
-                            });
-                        }
-                        self.streaming_reasoning = None;
+                        self.streaming_response = None;
                         self.cancel_token = None;
                         self.escape_pending_at = None;
                         // Deny any pending approvals so agent callbacks don't hang
@@ -673,23 +654,13 @@ impl App {
                     self.escape_pending_at = Some(std::time::Instant::now());
                     self.error_message = Some("Press Esc again to abort".to_string());
                 }
-            } else if !self.auto_scroll {
-                // User is scrolled up — scroll to bottom first
-                self.scroll_offset = 0;
-                self.auto_scroll = true;
-                self.error_message = None;
-                self.escape_pending_at = None;
             } else if self.input_buffer.is_empty() {
                 // Nothing to clear, just dismiss error
                 self.error_message = None;
                 self.escape_pending_at = None;
             } else if let Some(pending_at) = self.escape_pending_at {
                 if pending_at.elapsed() < std::time::Duration::from_secs(3) {
-                    // Second Escape within 3 seconds — stash input then clear
-                    // Arrow Up will recover the stashed text
-                    if !self.input_buffer.is_empty() {
-                        self.input_history_stash = self.input_buffer.clone();
-                    }
+                    // Second Escape within 3 seconds — clear input
                     self.input_buffer.clear();
                     self.cursor_position = 0;
                     self.attachments.clear();
@@ -732,10 +703,6 @@ impl App {
                     if let Some(ref mut group) = msg.tool_group {
                         group.expanded = target;
                     }
-                    // Also toggle expanded on messages with reasoning details
-                    if msg.details.is_some() {
-                        msg.expanded = target;
-                    }
                 }
             }
         } else if keys::is_page_up(&event) {
@@ -749,15 +716,6 @@ impl App {
         } else if event.code == KeyCode::Backspace && event.modifiers.contains(KeyModifiers::ALT) {
             // Alt+Backspace — delete last word
             self.delete_last_word();
-        } else if keys::is_up(&event)
-            && !self.slash_suggestions_active
-            && self.input_buffer.is_empty()
-            && !self.input_history_stash.is_empty()
-            && self.input_history_index.is_none()
-        {
-            // Arrow Up on empty input — restore stashed text first (cleared via Esc)
-            self.input_buffer = std::mem::take(&mut self.input_history_stash);
-            self.cursor_position = self.input_buffer.len();
         } else if keys::is_up(&event)
             && !self.slash_suggestions_active
             && !self.input_history.is_empty()

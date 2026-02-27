@@ -15,7 +15,10 @@ pub mod tools;
 // Brain re-exports
 pub use commands::{CommandLoader, UserCommand};
 pub use prompt_builder::BrainLoader;
-pub use self_heal::{ErrorCategory, HealingAttempt, HealingContext, LlmHealingContext, LlmHealingStrategy, SelfHealer, ToolHealingStrategy, execute_with_healing};
+pub use self_heal::{
+    ErrorCategory, HealingAttempt, HealingContext, LlmHealingContext, LlmHealingStrategy,
+    SelfHealer, ToolHealingStrategy, execute_with_healing,
+};
 pub use self_update::SelfUpdater;
 
 // LLM re-exports

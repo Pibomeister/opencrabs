@@ -25,21 +25,44 @@ const BRAIN_FILES: &[&str] = &[
 ///
 /// Skips re-indexing if the file's SHA-256 hash hasn't changed.
 /// Generates an embedding when the engine is already initialized.
+///
+/// NOTE: Errors are logged but don't fail - memory indexing is best-effort.
 pub async fn index_file(store: &'static Mutex<Store>, path: &Path) -> Result<(), String> {
-    let body = tokio::fs::read_to_string(path)
-        .await
-        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    let body = match tokio::fs::read_to_string(path).await {
+        Ok(b) => b,
+        Err(e) => {
+            // File might not exist - that's OK
+            tracing::debug!(
+                "Memory file not found (skipping): {} - {}",
+                path.display(),
+                e
+            );
+            return Ok(());
+        }
+    };
+
+    // Skip empty files
+    if body.trim().is_empty() {
+        tracing::debug!("Skipping empty memory file: {}", path.display());
+        return Ok(());
+    }
 
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || {
-        let indexed = {
-            let s = store
-                .lock()
-                .map_err(|e| format!("Store lock poisoned: {e}"))?;
-            index_file_sync(&s, COLLECTION_MEMORY, &path, &body)?
+        let indexed = match store.lock() {
+            Ok(s) => index_file_sync(&s, COLLECTION_MEMORY, &path, &body),
+            Err(e) => {
+                tracing::warn!("Store lock poisoned (skipping index): {}", e);
+                return Ok::<(), String>(());
+            }
         };
 
-        if indexed {
+        if let Err(e) = indexed {
+            tracing::warn!("Failed to index memory file {}: {}", path.display(), e);
+            return Ok(());
+        }
+
+        if indexed.unwrap_or(false) {
             embed_content(store, &body);
         }
 
@@ -47,6 +70,12 @@ pub async fn index_file(store: &'static Mutex<Store>, path: &Path) -> Result<(),
     })
     .await
     .map_err(|e| format!("spawn_blocking failed: {e}"))?
+    .map_err(|e| format!("Index failed: {e}")) // Convert Option to Result
+    .or_else(|e| {
+        // Don't fail on indexing errors - log and continue
+        tracing::warn!("Memory indexing error (non-fatal): {}", e);
+        Ok(())
+    })
 }
 
 /// Synchronous inner implementation for indexing a single file into a given collection.

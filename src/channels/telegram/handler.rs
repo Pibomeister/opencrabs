@@ -19,7 +19,6 @@ pub(crate) async fn handle_message(
     msg: Message,
     agent: Arc<AgentService>,
     session_svc: SessionService,
-    allowed: Arc<HashSet<i64>>,
     extra_sessions: Arc<Mutex<HashMap<i64, Uuid>>>,
     voice_config: Arc<VoiceConfig>,
     openai_key: Arc<Option<String>>,
@@ -36,25 +35,47 @@ pub(crate) async fn handle_message(
 
     let user_id = user.id.0 as i64;
 
-    // /start command -- always respond with user ID (for allowlist setup)
+    // /start command -- auto-authorize first user as owner, show ID to others
     if let Some(text) = msg.text()
         && text.starts_with("/start")
     {
-        let reply = format!(
-            "OpenCrabs Telegram Bot\n\nYour user ID: {}\n\nAdd this ID to your config.toml under [channels.telegram] allowed_users to get started.",
-            user_id
-        );
-        bot.send_message(msg.chat.id, reply).await?;
-        tracing::info!(
-            "Telegram: /start from user {} ({})",
-            user_id,
-            user.first_name
-        );
+        // If no users are allowed yet, auto-authorize this user as the owner
+        if telegram_state.allowed_user_count().await == 0 {
+            telegram_state.update_allowed_users(vec![user_id]).await;
+            telegram_state.set_owner_chat_id(msg.chat.id.0).await;
+            // Persist to config so it survives restarts
+            let _ = crate::config::Config::write_i64_array(
+                "channels.telegram",
+                "allowed_users",
+                &[user_id],
+            );
+            tracing::info!(
+                "Telegram: auto-authorized first user {} ({}) as owner",
+                user_id,
+                user.first_name
+            );
+            bot.send_message(
+                msg.chat.id,
+                "Welcome! You've been registered as the bot owner.",
+            )
+            .await?;
+        } else {
+            let reply = format!(
+                "OpenCrabs Telegram Bot\n\nYour user ID: {}\n\nAsk the bot owner to add this ID to allowed_users.",
+                user_id
+            );
+            bot.send_message(msg.chat.id, reply).await?;
+            tracing::info!(
+                "Telegram: /start from user {} ({})",
+                user_id,
+                user.first_name
+            );
+        }
         return Ok(());
     }
 
-    // Allowlist check -- reject non-allowed users
-    if !allowed.contains(&user_id) {
+    // Allowlist check -- reject non-allowed users (reads from shared state, hot-reloadable)
+    if !telegram_state.is_user_allowed(user_id).await {
         tracing::debug!(
             "Telegram: ignoring message from non-allowed user {}",
             user_id
@@ -345,7 +366,7 @@ pub(crate) async fn handle_message(
     );
 
     // Resolve session: owner shares the TUI session, other users get their own
-    let is_owner = allowed.len() == 1 || allowed.iter().next() == Some(&user_id);
+    let is_owner = telegram_state.allowed_user_count().await <= 1;
 
     // Track owner's chat ID for proactive messaging
     if is_owner {
@@ -397,15 +418,44 @@ pub(crate) async fn handle_message(
         }
     };
 
+    // Show typing indicator while agent is working
+    let chat_id = msg.chat.id;
+    let bot_for_typing = bot.clone();
+    let typing_handle = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
+        loop {
+            interval.tick().await;
+            if bot_for_typing
+                .send_chat_action(chat_id, teloxide::types::ChatAction::Typing)
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+
     // Send to agent (with tools so the agent can use file ops, search, etc.)
     match agent.send_message_with_tools(session_id, text, None).await {
         Ok(response) => {
-            // Always send text reply first (keeps chat searchable)
-            let html = markdown_to_telegram_html(&response.content);
-            for chunk in split_message(&html, 4096) {
-                bot.send_message(msg.chat.id, chunk)
-                    .parse_mode(teloxide::types::ParseMode::Html)
-                    .await?;
+            // Stop typing indicator
+            typing_handle.abort();
+
+            // Check for empty response
+            if response.content.trim().is_empty() {
+                tracing::warn!("Telegram: agent returned empty content");
+                bot.send_message(
+                    msg.chat.id,
+                    "I couldn't generate a response. Please try again.",
+                )
+                .await?;
+            } else {
+                let html = markdown_to_telegram_html(&response.content);
+                for chunk in split_message(&html, 4096) {
+                    bot.send_message(msg.chat.id, chunk)
+                        .parse_mode(teloxide::types::ParseMode::Html)
+                        .await?;
+                }
             }
 
             // If input was voice AND TTS is enabled, also send voice note after text
@@ -432,6 +482,9 @@ pub(crate) async fn handle_message(
             }
         }
         Err(e) => {
+            // Stop typing indicator
+            typing_handle.abort();
+
             tracing::error!("Telegram: agent error: {}", e);
             bot.send_message(msg.chat.id, format!("Error: {}", e))
                 .await?;

@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use tokio::time::{timeout, Duration};
+use tokio::time::{Duration, timeout};
 
 /// Per-tool parameter aliases that LLMs commonly confuse.
 /// Format: (tool_name, wrong_param, correct_param).
@@ -140,9 +140,12 @@ impl ToolRegistry {
         {
             let mut cb = self.circuit_breaker.write().await;
             if !cb.can_execute(name) {
-                let reason = cb.get_blocked_reason(name).unwrap_or_else(|| 
-                    format!("Tool '{}' is temporarily disabled due to repeated failures", name)
-                );
+                let reason = cb.get_blocked_reason(name).unwrap_or_else(|| {
+                    format!(
+                        "Tool '{}' is temporarily disabled due to repeated failures",
+                        name
+                    )
+                });
                 tracing::warn!("Circuit breaker blocked tool '{}': {}", name, reason);
                 return Err(ToolError::Execution(reason));
             }
@@ -171,33 +174,42 @@ impl ToolRegistry {
         // Determine timeout: use context default, but cap at 5 minutes (300s) max
         let max_timeout = 300u64;
         let effective_timeout = context.timeout_secs.min(max_timeout);
-        
+
         tracing::info!("Executing tool: {} (timeout: {}s)", name, effective_timeout);
 
         // Execute the tool with global timeout wrapper
         let tool_name = name.to_string();
         let tool_future = tool.execute(input, context);
-        
+
         let result = match timeout(Duration::from_secs(effective_timeout), tool_future).await {
             Ok(Ok(result)) => {
                 // Tool executed successfully
                 if result.success {
                     tracing::info!("Tool '{}' executed successfully", tool_name);
-                    self.circuit_breaker.write().await.record_success(&tool_name);
+                    self.circuit_breaker
+                        .write()
+                        .await
+                        .record_success(&tool_name);
                 } else {
                     tracing::warn!(
                         "Tool '{}' failed: {:?}",
                         tool_name,
                         result.error.as_deref().unwrap_or("unknown error")
                     );
-                    self.circuit_breaker.write().await.record_failure(&tool_name);
+                    self.circuit_breaker
+                        .write()
+                        .await
+                        .record_failure(&tool_name);
                 }
                 Ok(result)
             }
             Ok(Err(e)) => {
                 // Tool returned an error
                 tracing::error!("Tool '{}' error: {}", tool_name, e);
-                self.circuit_breaker.write().await.record_failure(&tool_name);
+                self.circuit_breaker
+                    .write()
+                    .await
+                    .record_failure(&tool_name);
                 Err(e)
             }
             Err(_) => {
@@ -207,7 +219,10 @@ impl ToolRegistry {
                     tool_name, effective_timeout, max_timeout
                 );
                 tracing::error!("{}", timeout_msg);
-                self.circuit_breaker.write().await.record_failure(&tool_name);
+                self.circuit_breaker
+                    .write()
+                    .await
+                    .record_failure(&tool_name);
                 Err(ToolError::Timeout(effective_timeout))
             }
         };
@@ -216,9 +231,9 @@ impl ToolRegistry {
         {
             let mut cb = self.circuit_breaker.write().await;
             if cb.is_timed_out(name) {
-                let reason = cb.get_blocked_reason(name).unwrap_or_else(|| 
-                    format!("Tool '{}' appears to be hung", name)
-                );
+                let reason = cb
+                    .get_blocked_reason(name)
+                    .unwrap_or_else(|| format!("Tool '{}' appears to be hung", name));
                 tracing::error!("Tool '{}' detected as hung by circuit breaker", name);
                 return Err(ToolError::Execution(reason));
             }

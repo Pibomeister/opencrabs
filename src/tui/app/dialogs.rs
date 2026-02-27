@@ -7,65 +7,7 @@ use crate::brain::provider::{ContentBlock, LLMRequest};
 use anyhow::Result;
 use std::path::PathBuf;
 
-
 impl App {
-    /// Detect existing API key for the currently selected provider in model selector.
-    /// Sets a boolean flag — never loads the actual key into memory.
-    pub(crate) fn detect_model_selector_key_for_provider(&mut self) {
-        let provider_idx = self.model_selector_provider_selected;
-        self.model_selector_api_key.clear();
-        self.model_selector_has_existing_key = false;
-
-        if let Ok(config) = crate::config::Config::load() {
-            let has_key = match provider_idx {
-                0 => config
-                    .providers
-                    .anthropic
-                    .as_ref()
-                    .is_some_and(|p| p.api_key.as_ref().is_some_and(|k| !k.is_empty())),
-                1 => config
-                    .providers
-                    .openai
-                    .as_ref()
-                    .is_some_and(|p| p.api_key.as_ref().is_some_and(|k| !k.is_empty())),
-                2 => config
-                    .providers
-                    .gemini
-                    .as_ref()
-                    .is_some_and(|p| p.api_key.as_ref().is_some_and(|k| !k.is_empty())),
-                3 => config
-                    .providers
-                    .openrouter
-                    .as_ref()
-                    .is_some_and(|p| p.api_key.as_ref().is_some_and(|k| !k.is_empty())),
-                4 => config
-                    .providers
-                    .minimax
-                    .as_ref()
-                    .is_some_and(|p| p.api_key.as_ref().is_some_and(|k| !k.is_empty())),
-                5 => {
-                    // Custom provider - also load base_url, model, and name
-                    if let Some((name, c)) = config.providers.active_custom() {
-                        self.model_selector_custom_name = name.to_string();
-                        self.model_selector_base_url = c.base_url.clone().unwrap_or_default();
-                        self.model_selector_custom_model =
-                            c.default_model.clone().unwrap_or_default();
-                        c.api_key.as_ref().is_some_and(|k| !k.is_empty())
-                    } else {
-                        false
-                    }
-                }
-                _ => false,
-            };
-
-            self.model_selector_has_existing_key = has_key;
-        }
-
-        // Clear model selection when provider changes
-        self.model_selector_selected = 0;
-        self.model_selector_filter.clear();
-    }
-
     /// Open the model selector dialog - load from config and fetch models
     pub(crate) async fn open_model_selector(&mut self) {
         tracing::debug!("[open_model_selector] Opening model selector");
@@ -177,16 +119,11 @@ impl App {
                     .as_ref()
                     .and_then(|p| p.api_key.clone()),
             )
-        } else if let Some((name, custom_cfg)) = config.providers.active_custom() {
-            tracing::debug!("[open_model_selector] Custom provider '{}' enabled", name);
+        } else if let Some((_name, custom_cfg)) = config.providers.active_custom() {
+            tracing::debug!("[open_model_selector] Custom provider enabled");
             if let Some(base_url) = &custom_cfg.base_url {
                 self.model_selector_base_url = base_url.clone();
             }
-            // Load existing model name so /models doesn't lose it
-            self.model_selector_custom_model =
-                custom_cfg.default_model.clone().unwrap_or_default();
-            // Remember the custom provider name for saving
-            self.model_selector_custom_name = name.to_string();
             (5, custom_cfg.api_key.clone())
         } else {
             tracing::debug!("[open_model_selector] No provider enabled, defaulting to Anthropic");
@@ -201,9 +138,10 @@ impl App {
 
         self.model_selector_provider_selected = provider_idx;
 
-        // Track whether key exists — never load the actual key into UI state
-        self.model_selector_has_existing_key = api_key.is_some();
-        self.model_selector_api_key.clear();
+        // Set API key from config (will show as asterisks in UI)
+        if let Some(ref key) = api_key {
+            self.model_selector_api_key = key.clone();
+        }
 
         // Fetch models from enabled provider using config's API key
         tracing::debug!(
@@ -300,23 +238,16 @@ impl App {
             self.model_selector_showing_providers = self.model_selector_focused_field == 0;
         } else if self.model_selector_focused_field == 0 {
             // Provider selection (focused)
-            let provider_changed = match event.code {
+            match event.code {
                 crossterm::event::KeyCode::Up => {
                     self.model_selector_provider_selected =
                         self.model_selector_provider_selected.saturating_sub(1);
-                    true
                 }
                 crossterm::event::KeyCode::Down => {
                     self.model_selector_provider_selected =
                         (self.model_selector_provider_selected + 1).min(PROVIDERS.len() - 1);
-                    true
                 }
-                _ => false,
-            };
-
-            // If provider changed, detect existing key for the new provider
-            if provider_changed {
-                self.detect_model_selector_key_for_provider();
+                _ => {}
             }
         } else if self.model_selector_focused_field == 1
             && self.model_selector_provider_selected == 5
@@ -346,23 +277,12 @@ impl App {
                 }
                 _ => {}
             }
-        } else if self.model_selector_focused_field == 3
-            && self.model_selector_provider_selected == 5
+        } else if (self.model_selector_focused_field == 2
+            && self.model_selector_provider_selected != 5)
+            || (self.model_selector_focused_field == 3
+                && self.model_selector_provider_selected == 5)
         {
-            // Custom provider: free-text model name input (field 3)
-            match event.code {
-                crossterm::event::KeyCode::Char(c) => {
-                    self.model_selector_custom_model.push(c);
-                }
-                crossterm::event::KeyCode::Backspace => {
-                    self.model_selector_custom_model.pop();
-                }
-                _ => {}
-            }
-        } else if self.model_selector_focused_field == 2
-            && self.model_selector_provider_selected != 5
-        {
-            // Non-custom: filter/search model list (field 2)
+            // Model selection (field 2 for non-Custom, field 3 for Custom)
             match event.code {
                 crossterm::event::KeyCode::Char(c) => {
                     // Type to filter models
@@ -425,11 +345,7 @@ impl App {
             if self.model_selector_focused_field == 0 {
                 // On provider field - save config, DON'T close dialog
                 if let Err(e) = self
-                    .save_provider_selection_internal(
-                        self.model_selector_provider_selected,
-                        false,
-                        false,
-                    )
+                    .save_provider_selection_internal(self.model_selector_provider_selected, false)
                     .await
                 {
                     self.push_system_message(format!("Error: {}", e));
@@ -444,18 +360,15 @@ impl App {
             {
                 // On API key field (field 1 for non-Custom, field 2 for Custom)
                 let provider_idx = self.model_selector_provider_selected;
-
-                // User typed a new key, or field is empty (existing key untouched)
-                let key_changed = !self.model_selector_api_key.is_empty();
-                let api_key = if key_changed {
-                    Some(self.model_selector_api_key.clone())
-                } else {
+                let api_key = if self.model_selector_api_key.is_empty() {
                     None
+                } else {
+                    Some(self.model_selector_api_key.clone())
                 };
 
                 // Save provider config - DON'T close
                 if let Err(e) = self
-                    .save_provider_selection_internal(provider_idx, false, key_changed)
+                    .save_provider_selection_internal(provider_idx, false)
                     .await
                 {
                     self.push_system_message(format!("Error: {}", e));
@@ -475,7 +388,7 @@ impl App {
                 }
             } else {
                 // On model field - save and close (this one CAN close)
-                self.save_provider_selection(self.model_selector_provider_selected, false)
+                self.save_provider_selection(self.model_selector_provider_selected)
                     .await?;
             }
         }
@@ -485,22 +398,16 @@ impl App {
 
     /// Save provider selection to config and reload agent service
     /// If `close_dialog` is false, stays in model selector (for step 1 and 2)
-    async fn save_provider_selection(
-        &mut self,
-        provider_idx: usize,
-        key_changed: bool,
-    ) -> Result<()> {
-        self.save_provider_selection_internal(provider_idx, true, key_changed)
+    async fn save_provider_selection(&mut self, provider_idx: usize) -> Result<()> {
+        self.save_provider_selection_internal(provider_idx, true)
             .await
     }
 
     /// Internal: save provider with option to close dialog
-    /// `key_changed` - true if user typed a new key (needs to be saved)
     async fn save_provider_selection_internal(
         &mut self,
         provider_idx: usize,
         close_dialog: bool,
-        key_changed: bool,
     ) -> Result<()> {
         use super::onboarding::PROVIDERS;
         use crate::config::ProviderConfig;
@@ -527,57 +434,10 @@ impl App {
             p.enabled = false;
         }
 
-        // Get existing key from config if not changing
-        let existing_key = match provider_idx {
-            0 => config
-                .providers
-                .anthropic
-                .as_ref()
-                .and_then(|p| p.api_key.as_ref())
-                .filter(|k| !k.is_empty())
-                .cloned(),
-            1 => config
-                .providers
-                .openai
-                .as_ref()
-                .and_then(|p| p.api_key.as_ref())
-                .filter(|k| !k.is_empty())
-                .cloned(),
-            2 => config
-                .providers
-                .gemini
-                .as_ref()
-                .and_then(|p| p.api_key.as_ref())
-                .filter(|k| !k.is_empty())
-                .cloned(),
-            3 => config
-                .providers
-                .openrouter
-                .as_ref()
-                .and_then(|p| p.api_key.as_ref())
-                .filter(|k| !k.is_empty())
-                .cloned(),
-            4 => config
-                .providers
-                .minimax
-                .as_ref()
-                .and_then(|p| p.api_key.as_ref())
-                .filter(|k| !k.is_empty())
-                .cloned(),
-            5 => config
-                .providers
-                .active_custom()
-                .and_then(|(_, p)| p.api_key.as_ref())
-                .filter(|k| !k.is_empty())
-                .cloned(),
-            _ => None,
-        };
-
-        // Only use a key if the user actually typed one — never pull from config
-        let api_key = if key_changed && !self.model_selector_api_key.is_empty() {
-            Some(self.model_selector_api_key.clone())
+        let api_key = if self.model_selector_api_key.is_empty() {
+            None
         } else {
-            existing_key
+            Some(self.model_selector_api_key.clone())
         };
 
         // Log what's being saved (hide key)
@@ -642,20 +502,14 @@ impl App {
             }
             5 => {
                 // Custom OpenAI-compatible (named provider)
-                let custom_model = self.model_selector_custom_model.clone();
-                let custom_name = if !self.model_selector_custom_name.is_empty() {
-                    self.model_selector_custom_name.clone()
-                } else {
-                    "custom".to_string()
-                };
                 let mut customs = config.providers.custom.unwrap_or_default();
                 customs.insert(
-                    custom_name,
+                    "default".to_string(),
                     ProviderConfig {
                         enabled: true,
                         api_key: api_key.clone(),
                         base_url: Some(self.model_selector_base_url.clone()),
-                        default_model: Some(custom_model),
+                        default_model: Some(default_model.to_string()),
                         models: vec![],
                     },
                 );
@@ -673,37 +527,14 @@ impl App {
             3 => "providers.openrouter",
             4 => "providers.minimax",
             5 => {
-                if self.model_selector_custom_name.is_empty() {
-                    "providers.custom"
-                } else {
-                    custom_section = format!("providers.custom.{}", self.model_selector_custom_name);
-                    &custom_section
-                }
+                custom_section = "providers.custom.default".to_string();
+                &custom_section
             }
-            _ => "providers.custom",
+            _ => {
+                custom_section = "providers.custom.default".to_string();
+                &custom_section
+            }
         };
-
-        // Disable ALL other providers on disk before enabling the selected one.
-        // rebuild_agent_service() reloads from disk, so this is the only source of truth.
-        for s in [
-            "providers.anthropic",
-            "providers.openai",
-            "providers.gemini",
-            "providers.openrouter",
-            "providers.minimax",
-        ] {
-            if s != section {
-                let _ = crate::config::Config::write_key(s, "enabled", "false");
-            }
-        }
-        if let Some(ref customs) = config.providers.custom {
-            for name in customs.keys() {
-                let cs = format!("providers.custom.{}", name);
-                if cs != section {
-                    let _ = crate::config::Config::write_key(&cs, "enabled", "false");
-                }
-            }
-        }
 
         if let Err(e) = crate::config::Config::write_key(section, "enabled", "true") {
             tracing::warn!("Failed to write {}.enabled: {}", section, e);
@@ -737,9 +568,8 @@ impl App {
             _ => {}
         }
 
-        // Only write key to keys.toml if the user typed a new one
-        if key_changed
-            && let Some(ref key) = api_key
+        // Save API key to keys.toml via merge
+        if let Some(ref key) = api_key
             && !key.is_empty()
             && let Err(e) = crate::config::write_secret_key(section, "api_key", key)
         {
@@ -765,13 +595,9 @@ impl App {
             return Err(e);
         }
 
-        // Get the selected model
-        let is_custom = provider_idx == 5;
-        let selected_model = if is_custom {
-            // Custom provider: use free-text model name — must be set
-            self.model_selector_custom_model.clone()
-        } else if !self.model_selector_models.is_empty() {
-            // Non-custom: use filtered display list to get actual model name
+        // Get the selected model - use filtered display list to get actual model name
+        let selected_model = if !self.model_selector_models.is_empty() {
+            // Get model from fetched list using filtered index
             let filter = self.model_selector_filter.to_lowercase();
             let filtered: Vec<_> = self
                 .model_selector_models
@@ -781,16 +607,17 @@ impl App {
             if let Some(model) = filtered.get(self.model_selector_selected) {
                 model.to_string()
             } else {
-                self.model_selector_models.first().cloned().unwrap_or_else(
-                    || self.default_model_name.clone(),
-                )
+                self.model_selector_models
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "gpt-4o-mini".to_string())
             }
         } else if let Some(model) = provider.models.get(self.model_selector_selected) {
             model.to_string()
         } else if let Some(model) = provider.models.first() {
             model.to_string()
         } else {
-            self.default_model_name.clone()
+            "gpt-4o-mini".to_string()
         };
 
         // Save the model to config
@@ -802,12 +629,8 @@ impl App {
             3 => "providers.openrouter",
             4 => "providers.minimax",
             5 => {
-                if self.model_selector_custom_name.is_empty() {
-                    "providers.custom"
-                } else {
-                    custom_section2 = format!("providers.custom.{}", self.model_selector_custom_name);
-                    &custom_section2
-                }
+                custom_section2 = "providers.custom.default".to_string();
+                &custom_section2
             }
             _ => "providers.anthropic",
         };
@@ -822,26 +645,16 @@ impl App {
 
         // Only close dialog if explicitly requested
         if close_dialog {
-            // Use user-configured name for custom providers (e.g. "nvidia"), fall back to generic
-            let provider_name = if provider_idx == 5 && !self.model_selector_custom_name.is_empty() {
-                self.model_selector_custom_name.clone()
-            } else {
-                provider
-                    .name
-                    .split('(')
-                    .next()
-                    .unwrap_or(provider.name)
-                    .trim()
-                    .to_string()
-            };
-
-            let change_msg = format!(
-                "[Model changed to {} (provider: {})]",
-                selected_model, provider_name
-            );
-            self.push_system_message(change_msg.clone());
-            self.pending_context.push(change_msg);
-
+            let provider_name = provider
+                .name
+                .split('(')
+                .next()
+                .unwrap_or(provider.name)
+                .trim();
+            self.push_system_message(format!(
+                "Provider: {}, Model: {}",
+                provider_name, selected_model
+            ));
             self.mode = AppMode::Chat;
         }
 
@@ -865,24 +678,9 @@ impl App {
                     if let Some(ref wizard) = self.onboarding {
                         match wizard.apply_config() {
                             Ok(()) => {
-                                let (provider_name, model_name) =
-                                    if wizard.is_custom_provider() {
-                                        (
-                                            format!(
-                                                "Custom ({})",
-                                                wizard.custom_provider_name
-                                            ),
-                                            wizard.custom_model.clone(),
-                                        )
-                                    } else {
-                                        (
-                                            super::onboarding::PROVIDERS
-                                                [wizard.selected_provider]
-                                                .name
-                                                .to_string(),
-                                            wizard.selected_model_name().to_string(),
-                                        )
-                                    };
+                                let provider_name =
+                                    super::onboarding::PROVIDERS[wizard.selected_provider].name;
+                                let model_name = wizard.selected_model_name().to_string();
                                 self.push_system_message(format!(
                                     "Setup complete! Provider: {} | Model: {}",
                                     provider_name, model_name
