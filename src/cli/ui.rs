@@ -264,8 +264,8 @@ pub(crate) async fn cmd_chat(
                 success,
                 summary,
             }),
-            ProgressEvent::IntermediateText { text } => {
-                progress_sender.send(TuiEvent::IntermediateText(text))
+            ProgressEvent::IntermediateText { text, reasoning } => {
+                progress_sender.send(TuiEvent::IntermediateText(text, reasoning))
             }
             ProgressEvent::StreamingChunk { text } => {
                 progress_sender.send(TuiEvent::ResponseChunk(text))
@@ -280,6 +280,9 @@ pub(crate) async fn cmd_chat(
             }
             ProgressEvent::TokenCount(count) => {
                 progress_sender.send(TuiEvent::TokenCountUpdated(count))
+            }
+            ProgressEvent::ReasoningChunk { text } => {
+                progress_sender.send(TuiEvent::ReasoningChunk(text))
             }
         };
         if let Err(e) = result {

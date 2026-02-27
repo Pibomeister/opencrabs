@@ -203,7 +203,6 @@ impl App {
             self.messages.clear();
             self.scroll_offset = 0;
             self.streaming_response = None;
-            self.streaming_reasoning = None;
             self.error_message = None;
         }
 
@@ -1063,7 +1062,6 @@ impl App {
         self.is_processing = false;
         self.processing_started_at = None;
         self.streaming_response = None;
-        let reasoning_details = self.streaming_reasoning.take();
         self.cancel_token = None;
         self.escape_pending_at = None; // Reset so abort hint doesn't leak to input clear
 
@@ -1163,7 +1161,7 @@ impl App {
                 cost: Some(response.cost),
                 approval: None,
                 approve_menu: None,
-                details: reasoning_details,
+                details: None,
                 expanded: false,
                 tool_group: None,
                 plan_approval: None,

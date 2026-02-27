@@ -871,7 +871,7 @@ impl App {
                     self.scroll_offset = 0;
                 }
             }
-            TuiEvent::IntermediateText(text) => {
+            TuiEvent::IntermediateText(text, _reasoning) => {
                 tracing::info!(
                     "[TUI] IntermediateText: len={} active_group={} streaming={}",
                     text.len(),
@@ -1140,6 +1140,9 @@ impl App {
             }
             TuiEvent::AgentProcessing => {
                 // Handled by the render loop
+            }
+            TuiEvent::ReasoningChunk(_text) => {
+                // Reasoning chunks are display-only and don't affect state
             }
         }
         Ok(())
