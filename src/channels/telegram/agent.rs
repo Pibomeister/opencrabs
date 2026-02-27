@@ -86,6 +86,11 @@ impl TelegramAgent {
                 return;
             }
 
+            // Seed the allowlist into shared state so it can be hot-reloaded later
+            self.telegram_state
+                .update_allowed_users(self.allowed_users.iter().copied().collect())
+                .await;
+
             tracing::info!(
                 "Starting Telegram bot with {} allowed user(s), STT={}, TTS={}",
                 self.allowed_users.len(),
@@ -116,7 +121,6 @@ impl TelegramAgent {
                 Arc::new(Mutex::new(HashMap::new()));
             let agent = self.agent_service.clone();
             let session_svc = self.session_service.clone();
-            let allowed = Arc::new(self.allowed_users);
             let voice_config = Arc::new(self.voice_config);
             let openai_key = Arc::new(self.openai_api_key);
             let bot_token = Arc::new(token);
@@ -128,7 +132,6 @@ impl TelegramAgent {
             let handler = Update::filter_message().endpoint(move |bot: Bot, msg: Message| {
                 let agent = agent.clone();
                 let session_svc = session_svc.clone();
-                let allowed = allowed.clone();
                 let extra_sessions = extra_sessions.clone();
                 let voice_config = voice_config.clone();
                 let openai_key = openai_key.clone();
@@ -143,7 +146,6 @@ impl TelegramAgent {
                         msg,
                         agent,
                         session_svc,
-                        allowed,
                         extra_sessions,
                         voice_config,
                         openai_key,

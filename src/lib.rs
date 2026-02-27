@@ -33,6 +33,7 @@ pub mod db;
 pub mod error;
 pub mod logging;
 pub mod memory;
+pub mod self_heal;
 pub mod services;
 pub mod tui;
 pub mod utils;

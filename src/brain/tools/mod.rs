@@ -3,6 +3,7 @@
 //! Provides an abstraction for tools that can be called by LLM agents,
 //! including file operations, shell commands, and more.
 
+pub mod circuit_breaker;
 pub mod error;
 pub mod registry;
 mod r#trait;
@@ -25,6 +26,7 @@ pub mod notebook;
 pub mod web_search;
 
 // Tool implementations - Phase 3: Workflow & Integration
+pub mod agent_manager;
 pub mod config_tool;
 pub mod context;
 pub mod http;
@@ -54,6 +56,7 @@ pub mod whatsapp_connect;
 pub mod whatsapp_send;
 
 // Re-exports
+pub use circuit_breaker::{CircuitBreakerConfig, CircuitBreakerManager, CircuitState};
 pub use error::{Result, ToolError};
 pub use registry::ToolRegistry;
 pub use r#trait::{Tool, ToolCapability, ToolExecutionContext, ToolResult};

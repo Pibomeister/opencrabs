@@ -8,6 +8,7 @@ pub(crate) mod handler;
 
 pub use agent::TelegramAgent;
 
+use std::collections::HashSet;
 use teloxide::prelude::Bot;
 use tokio::sync::Mutex;
 
@@ -16,12 +17,15 @@ use tokio::sync::Mutex;
 /// Set when the bot connects (agent stores Bot) and when the owner
 /// sends their first message (handler stores chat_id).
 /// Read by the `telegram_send` tool to send messages on demand.
+/// Allowed users can be updated at runtime via `update_allowed_users`.
 pub struct TelegramState {
     bot: Mutex<Option<Bot>>,
     /// Chat ID of the owner's conversation — used as default for proactive sends
     owner_chat_id: Mutex<Option<i64>>,
     /// Bot's @username — set at startup via get_me(), used for @mention detection in groups
     bot_username: Mutex<Option<String>>,
+    /// Allowed user IDs — updated at runtime when config changes
+    allowed_users: Mutex<HashSet<i64>>,
 }
 
 impl Default for TelegramState {
@@ -36,6 +40,7 @@ impl TelegramState {
             bot: Mutex::new(None),
             owner_chat_id: Mutex::new(None),
             bot_username: Mutex::new(None),
+            allowed_users: Mutex::new(HashSet::new()),
         }
     }
 
@@ -72,5 +77,28 @@ impl TelegramState {
     /// Check if Telegram is currently connected.
     pub async fn is_connected(&self) -> bool {
         self.bot.lock().await.is_some()
+    }
+
+    /// Replace the allowed users set (called on config reload).
+    pub async fn update_allowed_users(&self, users: Vec<i64>) {
+        let new_set: HashSet<i64> = users.into_iter().collect();
+        let mut allowed = self.allowed_users.lock().await;
+        if *allowed != new_set {
+            tracing::info!(
+                "Telegram: allowed users updated: {:?} -> {:?}",
+                *allowed, new_set
+            );
+            *allowed = new_set;
+        }
+    }
+
+    /// Check if a user ID is in the allowed set.
+    pub async fn is_user_allowed(&self, user_id: i64) -> bool {
+        self.allowed_users.lock().await.contains(&user_id)
+    }
+
+    /// Get the number of allowed users.
+    pub async fn allowed_user_count(&self) -> usize {
+        self.allowed_users.lock().await.len()
     }
 }

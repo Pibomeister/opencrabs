@@ -145,11 +145,14 @@ where
 
                 // Calculate delay for this attempt
                 let delay = config.calculate_delay(attempt);
+                let retry_reason = err.retryable_reason();
 
                 tracing::info!(
-                    "Retry attempt {} after {}ms for error: {}",
+                    "Retry attempt {}/{} in {}ms (reason: {}) - error: {}",
                     attempt + 1,
+                    config.max_attempts,
                     delay.as_millis(),
+                    retry_reason,
                     err
                 );
 

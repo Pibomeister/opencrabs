@@ -17,6 +17,7 @@ pub(crate) async fn cmd_chat(
             agent::AgentService,
             tools::{
                 bash::BashTool, brave_search::BraveSearchTool, code_exec::CodeExecTool,
+                agent_manager::AgentManagerTool,
                 config_tool::ConfigTool, context::ContextTool, doc_parser::DocParserTool,
                 edit::EditTool, exa_search::ExaSearchTool, glob::GlobTool, grep::GrepTool,
                 http::HttpClientTool, ls::LsTool, memory_search::MemorySearchTool,
@@ -97,6 +98,8 @@ pub(crate) async fn cmd_chat(
     tool_registry.register(Arc::new(ConfigTool));
     // Slash command invocation (agent can call any slash command)
     tool_registry.register(Arc::new(SlashCommandTool));
+    // Agent manager (reset messages, restart, status for NanoClaw/TinyClaw/OpenCrabs)
+    tool_registry.register(Arc::new(AgentManagerTool));
     // EXA search: always available (free via MCP), uses direct API if key is set
     let exa_key = config
         .providers

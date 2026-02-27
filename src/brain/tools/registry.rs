@@ -2,11 +2,14 @@
 //!
 //! Manages the collection of available tools that can be invoked by agents.
 
+use super::circuit_breaker::{CircuitBreakerConfig, CircuitBreakerManager};
 use super::error::{Result, ToolError};
 use super::r#trait::{Tool, ToolExecutionContext, ToolResult};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
+use tokio::sync::RwLock;
+use tokio::time::{timeout, Duration};
 
 /// Per-tool parameter aliases that LLMs commonly confuse.
 /// Format: (tool_name, wrong_param, correct_param).
@@ -65,6 +68,8 @@ fn normalize_tool_input(tool_name: &str, mut input: Value) -> Value {
 /// Registry of available tools
 pub struct ToolRegistry {
     tools: HashMap<String, Arc<dyn Tool>>,
+    /// Circuit breaker for handling failing tools (using RwLock for async mutability)
+    circuit_breaker: Arc<RwLock<CircuitBreakerManager>>,
 }
 
 impl ToolRegistry {
@@ -72,6 +77,17 @@ impl ToolRegistry {
     pub fn new() -> Self {
         Self {
             tools: HashMap::new(),
+            circuit_breaker: Arc::new(RwLock::new(CircuitBreakerManager::new(
+                CircuitBreakerConfig::default(),
+            ))),
+        }
+    }
+
+    /// Create a new tool registry with custom circuit breaker config
+    pub fn with_circuit_breaker(config: CircuitBreakerConfig) -> Self {
+        Self {
+            tools: HashMap::new(),
+            circuit_breaker: Arc::new(RwLock::new(CircuitBreakerManager::new(config))),
         }
     }
 
@@ -109,7 +125,7 @@ impl ToolRegistry {
             .collect()
     }
 
-    /// Execute a tool by name
+    /// Execute a tool by name with timeout and circuit breaker protection
     pub async fn execute(
         &self,
         name: &str,
@@ -119,6 +135,18 @@ impl ToolRegistry {
         let tool = self
             .get(name)
             .ok_or_else(|| ToolError::NotFound(name.to_string()))?;
+
+        // Check circuit breaker before execution
+        {
+            let mut cb = self.circuit_breaker.write().await;
+            if !cb.can_execute(name) {
+                let reason = cb.get_blocked_reason(name).unwrap_or_else(|| 
+                    format!("Tool '{}' is temporarily disabled due to repeated failures", name)
+                );
+                tracing::warn!("Circuit breaker blocked tool '{}': {}", name, reason);
+                return Err(ToolError::Execution(reason));
+            }
+        }
 
         // Normalize LLM parameter name mistakes before validation
         let input = normalize_tool_input(name, input);
@@ -134,21 +162,84 @@ impl ToolRegistry {
             )));
         }
 
-        // Execute the tool
-        tracing::info!("Executing tool: {}", name);
-        let result = tool.execute(input, context).await?;
-
-        if result.success {
-            tracing::info!("Tool '{}' executed successfully", name);
-        } else {
-            tracing::warn!(
-                "Tool '{}' failed: {:?}",
-                name,
-                result.error.as_deref().unwrap_or("unknown error")
-            );
+        // Record that execution is starting (for timeout tracking)
+        {
+            let mut cb = self.circuit_breaker.write().await;
+            cb.execution_started(name);
         }
 
-        Ok(result)
+        // Determine timeout: use context default, but cap at 5 minutes (300s) max
+        let max_timeout = 300u64;
+        let effective_timeout = context.timeout_secs.min(max_timeout);
+        
+        tracing::info!("Executing tool: {} (timeout: {}s)", name, effective_timeout);
+
+        // Execute the tool with global timeout wrapper
+        let tool_name = name.to_string();
+        let tool_future = tool.execute(input, context);
+        
+        let result = match timeout(Duration::from_secs(effective_timeout), tool_future).await {
+            Ok(Ok(result)) => {
+                // Tool executed successfully
+                if result.success {
+                    tracing::info!("Tool '{}' executed successfully", tool_name);
+                    self.circuit_breaker.write().await.record_success(&tool_name);
+                } else {
+                    tracing::warn!(
+                        "Tool '{}' failed: {:?}",
+                        tool_name,
+                        result.error.as_deref().unwrap_or("unknown error")
+                    );
+                    self.circuit_breaker.write().await.record_failure(&tool_name);
+                }
+                Ok(result)
+            }
+            Ok(Err(e)) => {
+                // Tool returned an error
+                tracing::error!("Tool '{}' error: {}", tool_name, e);
+                self.circuit_breaker.write().await.record_failure(&tool_name);
+                Err(e)
+            }
+            Err(_) => {
+                // Timeout - tool took too long
+                let timeout_msg = format!(
+                    "Tool '{}' timed out after {} seconds (max: {}s)",
+                    tool_name, effective_timeout, max_timeout
+                );
+                tracing::error!("{}", timeout_msg);
+                self.circuit_breaker.write().await.record_failure(&tool_name);
+                Err(ToolError::Timeout(effective_timeout))
+            }
+        };
+
+        // Check if circuit breaker detected a hung tool
+        {
+            let mut cb = self.circuit_breaker.write().await;
+            if cb.is_timed_out(name) {
+                let reason = cb.get_blocked_reason(name).unwrap_or_else(|| 
+                    format!("Tool '{}' appears to be hung", name)
+                );
+                tracing::error!("Tool '{}' detected as hung by circuit breaker", name);
+                return Err(ToolError::Execution(reason));
+            }
+        }
+
+        result
+    }
+
+    /// Reset circuit breaker for a specific tool
+    pub async fn reset_circuit_breaker(&self, tool_name: &str) {
+        self.circuit_breaker.write().await.reset(tool_name);
+    }
+
+    /// Reset all circuit breakers
+    pub async fn reset_all_circuit_breakers(&self) {
+        self.circuit_breaker.write().await.reset_all();
+    }
+
+    /// Get circuit breaker status for all tools
+    pub async fn get_circuit_breaker_status(&self) -> std::collections::HashMap<String, String> {
+        self.circuit_breaker.read().await.get_status()
     }
 
     /// Get the number of registered tools

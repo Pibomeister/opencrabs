@@ -64,13 +64,40 @@ pub enum ProviderError {
 
 impl ProviderError {
     /// Check if error is retryable
+    /// Includes: timeouts, connection errors, rate limits, and server errors
     pub fn is_retryable(&self) -> bool {
         match self {
-            ProviderError::HttpError(_)
+            // HttpError includes connection errors, timeouts, DNS failures, etc.
+            // reqwest's Error is_retryable() checks for these automatically
+            ProviderError::HttpError(e) => {
+                // Explicitly check for timeout and connection errors
+                e.is_timeout() || e.is_connect() || e.is_request()
+            }
             | ProviderError::RateLimitExceeded(_)
             | ProviderError::Timeout(_) => true,
-            ProviderError::ApiError { status, .. } if *status >= 500 => true,
+            // HTTP 429 is also retryable
+            ProviderError::ApiError { status, .. } => *status >= 500 || *status == 429,
             _ => false,
+        }
+    }
+
+    /// Get a user-friendly description of why this error is retryable (or not)
+    pub fn retryable_reason(&self) -> &'static str {
+        match self {
+            ProviderError::HttpError(e) => {
+                if e.is_timeout() {
+                    "timeout error"
+                } else if e.is_connect() {
+                    "connection error"
+                } else {
+                    "HTTP request error"
+                }
+            }
+            ProviderError::RateLimitExceeded(_) => "rate limit exceeded",
+            ProviderError::Timeout(_) => "request timeout",
+            ProviderError::ApiError { status, .. } if *status >= 500 => "server error",
+            ProviderError::ApiError { status, .. } if *status == 429 => "rate limit (429)",
+            _ => "not retryable",
         }
     }
 
@@ -111,6 +138,40 @@ mod tests {
             error_type: None,
         };
         assert!(!client_error.is_retryable());
+
+        // HTTP 429 should be retryable
+        let rate_limit_429 = ProviderError::ApiError {
+            status: 429,
+            message: "Too many requests".to_string(),
+            error_type: None,
+        };
+        assert!(rate_limit_429.is_retryable());
+    }
+
+    #[test]
+    fn test_retryable_reason() {
+        let rate_limit = ProviderError::RateLimitExceeded("Try again later".to_string());
+        assert_eq!(rate_limit.retryable_reason(), "rate limit exceeded");
+
+        let timeout = ProviderError::Timeout(30);
+        assert_eq!(timeout.retryable_reason(), "request timeout");
+
+        let invalid_key = ProviderError::InvalidApiKey;
+        assert_eq!(invalid_key.retryable_reason(), "not retryable");
+
+        let server_error = ProviderError::ApiError {
+            status: 500,
+            message: "Internal Server Error".to_string(),
+            error_type: None,
+        };
+        assert_eq!(server_error.retryable_reason(), "server error");
+
+        let rate_limit_429 = ProviderError::ApiError {
+            status: 429,
+            message: "Too many requests".to_string(),
+            error_type: None,
+        };
+        assert_eq!(rate_limit_429.retryable_reason(), "rate limit (429)");
     }
 
     #[test]
