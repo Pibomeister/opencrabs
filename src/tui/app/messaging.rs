@@ -79,6 +79,9 @@ impl App {
         Ok(())
     }
 
+    /// Maximum number of DB messages to display (prevents render stack overflow).
+    const MAX_DISPLAY_DB_MESSAGES: usize = 200;
+
     /// Trim a list of DB messages to fit within a token budget (newest messages kept).
     /// Returns (kept_messages, hidden_count).
     fn trim_messages_to_display_budget(
@@ -88,6 +91,9 @@ impl App {
         let mut tokens = 0usize;
         let mut keep = 0usize;
         for msg in msgs.iter().rev() {
+            if keep >= Self::MAX_DISPLAY_DB_MESSAGES {
+                break;
+            }
             let t = crate::brain::tokenizer::count_tokens(&msg.content);
             if tokens + t > budget {
                 break;
@@ -138,6 +144,9 @@ impl App {
         let mut tokens = 0usize;
         let mut keep = 0usize;
         for msg in older.iter().rev() {
+            if keep >= Self::MAX_DISPLAY_DB_MESSAGES {
+                break;
+            }
             let t = crate::brain::tokenizer::count_tokens(&msg.content);
             if tokens + t > budget {
                 break;
