@@ -77,6 +77,31 @@ impl MessageService {
             .context("Failed to list messages for session")
     }
 
+    /// List the newest `limit` messages for a session (ordered ASC by sequence).
+    pub async fn list_messages_for_session_latest(
+        &self,
+        session_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<Message>> {
+        let repo = MessageRepository::new(self.context.pool());
+        repo.find_by_session_latest(session_id, limit)
+            .await
+            .context("Failed to list latest messages for session")
+    }
+
+    /// List up to `limit` messages older than `before_sequence` (ordered ASC).
+    pub async fn list_messages_before(
+        &self,
+        session_id: Uuid,
+        before_sequence: i64,
+        limit: i64,
+    ) -> Result<Vec<Message>> {
+        let repo = MessageRepository::new(self.context.pool());
+        repo.find_by_session_before(session_id, before_sequence, limit)
+            .await
+            .context("Failed to list messages before sequence")
+    }
+
     /// Update a message
     pub async fn update_message(&self, message: &Message) -> Result<()> {
         let repo = MessageRepository::new(self.context.pool());

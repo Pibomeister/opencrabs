@@ -123,6 +123,44 @@ impl MessageRepository {
         self.find_by_session(session_id).await
     }
 
+    /// Return the newest `limit` messages for a session (ordered ASC by sequence).
+    pub async fn find_by_session_latest(
+        &self,
+        session_id: Uuid,
+        limit: i64,
+    ) -> Result<Vec<Message>> {
+        let messages = sqlx::query_as::<_, Message>(
+            "SELECT * FROM (SELECT * FROM messages WHERE session_id = ? ORDER BY sequence DESC LIMIT ?) ORDER BY sequence ASC",
+        )
+        .bind(session_id.to_string())
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .context("Failed to find latest messages by session")?;
+
+        Ok(messages)
+    }
+
+    /// Return up to `limit` messages older than `before_sequence` (ordered ASC).
+    pub async fn find_by_session_before(
+        &self,
+        session_id: Uuid,
+        before_sequence: i64,
+        limit: i64,
+    ) -> Result<Vec<Message>> {
+        let messages = sqlx::query_as::<_, Message>(
+            "SELECT * FROM (SELECT * FROM messages WHERE session_id = ? AND sequence < ? ORDER BY sequence DESC LIMIT ?) ORDER BY sequence ASC",
+        )
+        .bind(session_id.to_string())
+        .bind(before_sequence)
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await
+        .context("Failed to find messages before sequence")?;
+
+        Ok(messages)
+    }
+
     /// Count messages in a session
     pub async fn count_by_session(&self, session_id: Uuid) -> Result<i64> {
         let result: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM messages WHERE session_id = ?")

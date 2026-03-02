@@ -50,16 +50,29 @@ impl App {
             .await?
             .ok_or_else(|| anyhow::anyhow!("Session not found"))?;
 
+        // Only fetch the newest N messages from DB to avoid OOM / stack overflow
+        // on bloated sessions (e.g. 44K messages).
         let messages = self
             .message_service
-            .list_messages_for_session(session_id)
+            .list_messages_for_session_latest(
+                session_id,
+                Self::MAX_DISPLAY_DB_MESSAGES as i64,
+            )
             .await?;
+
+        // Count total to know how many are hidden
+        let total_count = self
+            .message_service
+            .count_messages_in_session(session_id)
+            .await
+            .unwrap_or(messages.len() as i64);
 
         self.current_session = Some(session.clone());
         self.set_plan_file_for_session(session.id);
         // Sync is_processing flag with per-session state
         self.is_processing = self.processing_sessions.contains(&session.id);
-        let (display, hidden) = Self::trim_messages_to_display_budget(&messages, 200_000);
+        let (display, trimmed) = Self::trim_messages_to_display_budget(&messages, 200_000);
+        let hidden = (total_count as usize).saturating_sub(messages.len()) + trimmed;
         self.hidden_older_messages = hidden;
         self.oldest_displayed_sequence = display.first().map(|m| m.sequence).unwrap_or(0);
         self.display_token_count = display
@@ -159,6 +172,9 @@ impl App {
         Ok(())
     }
 
+    /// Maximum number of DB messages to fetch for display (prevents OOM / stack overflow).
+    const MAX_DISPLAY_DB_MESSAGES: usize = 200;
+
     /// Trim a list of DB messages to fit within a token budget (newest messages kept).
     /// Returns (kept_messages, hidden_count).
     fn trim_messages_to_display_budget(
@@ -203,15 +219,16 @@ impl App {
             Some(id) => id,
             None => return Ok(()),
         };
-        let all = self
+        // Fetch only the newest N messages before the current oldest displayed,
+        // instead of loading the entire session from DB.
+        let older = self
             .message_service
-            .list_messages_for_session(session_id)
+            .list_messages_before(
+                session_id,
+                self.oldest_displayed_sequence as i64,
+                Self::MAX_DISPLAY_DB_MESSAGES as i64,
+            )
             .await?;
-        // Messages older than the current oldest displayed
-        let older: Vec<_> = all
-            .into_iter()
-            .filter(|m| m.sequence < self.oldest_displayed_sequence)
-            .collect(); // already ordered ASC by sequence
 
         let budget = 100_000usize;
         let mut tokens = 0usize;
@@ -224,7 +241,7 @@ impl App {
             tokens += t;
             keep += 1;
         }
-        let hidden_still = older.len().saturating_sub(keep);
+        let hidden_still = self.hidden_older_messages.saturating_sub(keep);
         let to_add = &older[older.len() - keep..];
 
         // Remove existing history_marker at front
